@@ -10,7 +10,10 @@ const ITEMS: { key: keyof SkyPermissions; name: string; why: string; required: b
   { key: 'screen', name: '屏幕录制', why: '需要「看一眼」图片、图表或网页画面时用', required: false }
 ]
 
-/** 标题栏上的入口：点一下进入 Sky 模式，缺权限时弹出授权面板 */
+/** 用户明确选择过「不开录屏直接进入」，之后不再因为录屏拦着他 */
+const SKIP_SCREEN = 'xs.sky.skipScreen'
+
+/** 标题栏上的入口：点一下进入 Sky 模式，缺权限时先弹出授权面板 */
 export function SkyButton({ onError }: { onError: (msg: string) => void }): ReactElement {
   const [sheet, setSheet] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -20,7 +23,9 @@ export function SkyButton({ onError }: { onError: (msg: string) => void }): Reac
     setBusy(true)
     try {
       const p = await api.skyPermissions()
-      if (!p.accessibility || !p.microphone) {
+      if (p.screen) localStorage.removeItem(SKIP_SCREEN)
+      // 权限都在进入之前要好，避免进去后对话到一半弹出系统授权框
+      if (!p.accessibility || !p.microphone || (!p.screen && !localStorage.getItem(SKIP_SCREEN))) {
         setSheet(true)
         return
       }
@@ -45,7 +50,8 @@ export function SkyButton({ onError }: { onError: (msg: string) => void }): Reac
         createPortal(
           <SkySheet
             onClose={() => setSheet(false)}
-            onReady={() => {
+            onReady={(p) => {
+              if (!p.screen) localStorage.setItem(SKIP_SCREEN, '1')
               setSheet(false)
               void go()
             }}
@@ -56,7 +62,7 @@ export function SkyButton({ onError }: { onError: (msg: string) => void }): Reac
   )
 }
 
-function SkySheet({ onClose, onReady }: { onClose: () => void; onReady: () => void }): ReactElement {
+function SkySheet({ onClose, onReady }: { onClose: () => void; onReady: (p: SkyPermissions) => void }): ReactElement {
   const [p, setP] = useState<SkyPermissions | null>(null)
   const refresh = (): void => void api.skyPermissions().then(setP)
 
@@ -104,14 +110,15 @@ function SkySheet({ onClose, onReady }: { onClose: () => void; onReady: () => vo
           })}
         </div>
         <p className="sky-note">
-          在「系统设置 › 隐私与安全性」里找到「玄枢」，打开开关后回到这里即可。重新安装玄枢后，系统有时需要把开关关掉再打开一次。
+          在「系统设置 › 隐私与安全性」里找到「玄枢」，打开开关后回到这里即可。屏幕录制开启后，系统会要求退出并重新打开玄枢才生效。
+          {ready && !p?.screen && ' 不开屏幕录制也能进入：Sky 会只按界面结构操作，看不了图片和网页画面，以后也不会中途弹框。'}
         </p>
         <footer>
           <button className="ghost" onClick={onClose}>
             以后再说
           </button>
-          <button className="primary" disabled={!ready} onClick={onReady}>
-            进入 Sky
+          <button className="primary" disabled={!ready} onClick={() => p && onReady(p)}>
+            {ready && !p?.screen ? '不开录屏，直接进入' : '进入 Sky'}
           </button>
         </footer>
       </div>

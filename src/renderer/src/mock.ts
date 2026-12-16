@@ -231,7 +231,7 @@ export function createMockApi(): SuperAgentAPI {
       gwEmit()
     },
     // ── Sky 模式（预览：循环演示各个阶段） ──
-    skyPermissions: async () => ({ accessibility: false, screen: true, microphone: true }),
+    skyPermissions: async () => ({ accessibility: true, screen: false, microphone: true }),
     skyOpenPermission: async () => undefined,
     skyStart: async () => ({ ok: true }),
     skyStop: async () => undefined,

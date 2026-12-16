@@ -1,6 +1,6 @@
 // Sky 模式：用嘴操控电脑
 // 百炼实时语音模型（边听边说、可调工具）+ 辅助功能接口（读界面结构、执行动作）+ 刘海处的叠加层
-import { BrowserWindow, desktopCapturer, globalShortcut, ipcMain, screen, type IpcMainEvent } from 'electron'
+import { BrowserWindow, desktopCapturer, globalShortcut, ipcMain, screen, systemPreferences, type IpcMainEvent } from 'electron'
 import { join } from 'path'
 import WebSocket from 'ws'
 import { dashscopeHost } from '../voice'
@@ -362,7 +362,8 @@ export class Sky {
 
   private sessionConfig(): Record<string, unknown> {
     const voice = this.s.skyVoice?.trim() || (AUDIO_VOICES.includes(this.s.ttsVoice) ? this.s.ttsVoice : 'longanlingxin')
-    const tools = TOOLS.map((f) => ({ type: 'function', function: f }))
+    // 没有录屏权限时不给「按画面点击」，免得调用截屏弹出系统授权框
+    const tools = TOOLS.filter((f) => this.screenOk() || f.name !== 'click_on').map((f) => ({ type: 'function', function: f }))
     const instructions = this.instructions()
     if (this.omni)
       return {
@@ -398,7 +399,11 @@ export class Sky {
 操作方法：
 - 先 see_screen 看清当前窗口（会列出带 #编号 的元素），再用 press / type_text / key / menu / scroll 操作；每次操作后会自动返回新的界面列表，接着做下一步，不必每步都重新 see_screen。
 - 能用快捷键或菜单一步到位就别一层层点；打开应用用 open。
-- 列表里找不到目标（画布、网页图片、游戏）时用 click_on 按描述点击；要读懂图片或图表时 see_screen 带 question。
+${
+      this.screenOk()
+        ? '- 列表里找不到目标（画布、网页图片、游戏）时用 click_on 按描述点击；要读懂图片或图表时 see_screen 带 question。'
+        : '- 用户没有开「屏幕录制」权限：你看不到画面，只能按 see_screen 的元素列表操作。需要看图片、图表或网页画面时，告诉用户退出 Sky 后在设置里开启屏幕录制。'
+    }
 - 一句话里有多个步骤就连续调用工具，中途不要停下来问。确实有歧义（发给哪个同名联系人、删哪个文件）才问一句。
 - 写代码、调研、写长文档这类需要长时间工作的事，用 delegate 交给玄枢工作台。
 安全：发送、删除、付款这类操作系统会自动等待几秒，用户可以喊停；被取消就不要重试，问用户怎么办。用户动了鼠标表示他接管了，立即停手等他说话。
@@ -545,7 +550,9 @@ ${name ? `用户称呼：${name}。` : ''}${projects ? `进行中的项目：${p
         this.act('查看屏幕')
         const snap = await this.snapshot()
         let out = describe(snap)
-        if (a.question || snap.items.length < 6) {
+        if ((a.question || snap.items.length < 6) && !this.screenOk()) {
+          if (a.question) out += '\n（没有屏幕录制权限，看不了画面，只能根据上面的元素列表判断）'
+        } else if (a.question || snap.items.length < 6) {
           const look = await this.vision(a.question ? `请用中文简洁回答：${a.question}` : '用中文简要描述屏幕上正在显示什么，以及可以点击的主要内容和它们的位置。').catch(
             (e) => `（看画面失败：${e?.message ?? e}）`
           )
@@ -693,7 +700,13 @@ ${name ? `用户称呼：${name}。` : ''}${projects ? `进行中的项目：${p
   }
 
   // ───────── 看屏幕 ─────────
+  /** 只在已授权时截屏：未授权时调用截屏会让系统中途弹出授权框 */
+  private screenOk(): boolean {
+    return systemPreferences.getMediaAccessStatus('screen') === 'granted'
+  }
+
   private async capture(maxW = 1280): Promise<{ jpeg: Buffer; w: number; h: number; scale: number }> {
+    if (!this.screenOk()) throw new Error('没有「屏幕录制」权限，看不了画面；请用户退出 Sky 后在设置里开启')
     const d = screen.getPrimaryDisplay()
     const w = Math.min(maxW, d.size.width)
     const h = Math.round((w * d.size.height) / d.size.width)
@@ -731,6 +744,7 @@ ${name ? `用户称呼：${name}。` : ''}${projects ? `进行中的项目：${p
   /** 全模态模型：用户说话期间每秒送一帧画面 */
   private startFrames(): void {
     this.stopFrames()
+    if (!this.screenOk()) return
     const send = (): void => {
       void this.capture(1024)
         .then((f) => this.sendWs({ type: 'input_image_buffer.append', image: f.jpeg.toString('base64') }))
