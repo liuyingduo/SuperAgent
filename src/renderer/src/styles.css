@@ -2695,3 +2695,7 @@ textarea {
 .rem-row:hover .todo-del {
   opacity: 1;
 }
+.sky-note.sky-hint {
+  color: var(--hupo);
+  margin-bottom: 0;
+}

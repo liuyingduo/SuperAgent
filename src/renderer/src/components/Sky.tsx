@@ -78,6 +78,7 @@ function SkySheet({ onClose, onReady }: { onClose: () => void; onReady: (p: SkyP
   }, [])
 
   const ready = !!p && ITEMS.every((i) => !i.required || p[i.key])
+  const [askedScreen, setAskedScreen] = useState(false)
 
   return (
     <div className="modal-mask" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
@@ -104,11 +105,27 @@ function SkySheet({ onClose, onReady }: { onClose: () => void; onReady: (p: SkyP
                   </b>
                   <span>{i.why}</span>
                 </div>
-                {ok ? <span className="granted">已开启</span> : <button onClick={() => void api.skyOpenPermission(i.key)}>去开启</button>}
+                {ok ? (
+                  <span className="granted">已开启</span>
+                ) : (
+                  <button
+                    onClick={() => {
+                      if (i.key === 'screen') setAskedScreen(true)
+                      void api.skyOpenPermission(i.key)
+                    }}
+                  >
+                    去开启
+                  </button>
+                )}
               </div>
             )
           })}
         </div>
+        {askedScreen && !p?.screen && (
+          <p className="sky-note sky-hint">
+            「录屏与系统录音」列表里还是没有玄枢？点列表下方的「+」，在「应用程序」里选「玄枢」加进去，再打开开关。
+          </p>
+        )}
         <p className="sky-note">
           在「系统设置 › 隐私与安全性」里找到「玄枢」，打开开关后回到这里即可。屏幕录制开启后，系统会要求退出并重新打开玄枢才生效。
           {ready && !p?.screen && ' 不开屏幕录制也能进入：Sky 会只按界面结构操作，看不了图片和网页画面，以后也不会中途弹框。'}

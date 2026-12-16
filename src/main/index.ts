@@ -10,6 +10,7 @@ import { plainText } from './gateway/types'
 import { installCoder, openAuthTerminal, testCoder } from './coders'
 import { Gateway } from './gateway'
 import { Sky } from './sky'
+import { Hand } from './sky/hand'
 import type { ChannelConfig, ChannelId, ChatEvent, CoderId, ProjectStatus, Settings, TaskStatus } from '../shared/types'
 
 let win: BrowserWindow | null = null
@@ -269,9 +270,19 @@ app.whenReady().then(() => {
       if (await systemPreferences.askForMediaAccess('microphone')) return
     }
     if (kind === 'accessibility') systemPreferences.isTrustedAccessibilityClient(true)
-    // 录屏：macOS 只有在应用真的请求过一次截屏后，才会把它列进「录屏与系统录音」并弹出授权提示
+    // 录屏：要先正式申请一次，macOS 才会把玄枢列进「录屏与系统录音」。
+    // 用辅助程序调系统的 CGRequestScreenCaptureAccess（子进程的申请记在玄枢名下）；不行再退回截屏接口
     if (kind === 'screen' && systemPreferences.getMediaAccessStatus('screen') !== 'granted') {
-      await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: 1, height: 1 } }).catch(() => undefined)
+      const h = new Hand()
+      try {
+        await h.call('screenaccess', { request: true }, 8000)
+      } catch {
+        await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: 1, height: 1 } }).catch(() => undefined)
+      } finally {
+        // 系统提示框还在时别马上结束申请的进程
+        setTimeout(() => h.stop(), 60_000)
+      }
+      await new Promise((r) => setTimeout(r, 600))
     }
     const pane = { accessibility: 'Privacy_Accessibility', screen: 'Privacy_ScreenCapture', microphone: 'Privacy_Microphone' }[kind]
     if (pane) await shell.openExternal(`x-apple.systempreferences:com.apple.preference.security?${pane}`)

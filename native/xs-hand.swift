@@ -299,6 +299,12 @@ func handle(_ cmd: [String: Any]) -> Any {
       if out.count > limit { break }
     }
     return ["text": String(out.prefix(limit)), "pages": doc.pageCount]
+  case "screenaccess":
+    // 录屏授权：CGRequestScreenCaptureAccess 会把玄枢登记进「录屏与系统录音」列表并弹出系统提示
+    let pre = CGPreflightScreenCaptureAccess()
+    var asked = false
+    if (cmd["request"] as? Bool) == true && !pre { asked = CGRequestScreenCaptureAccess() }
+    return ["granted": pre || asked]
   case "pdfrender":
     // 把 PDF 页面渲染成 JPEG：扫描件没有文字层时交给视觉模型识别
     guard let p = cmd["path"] as? String, let out = cmd["out"] as? String, let doc = PDFDocument(url: URL(fileURLWithPath: p)) else { return ["error": "无法打开 PDF"] }
