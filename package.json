@@ -1,0 +1,39 @@
+{
+  "name": "superagent",
+  "productName": "玄枢 SuperAgent",
+  "version": "0.1.0",
+  "description": "玄枢 · 超级智能体桌面端",
+  "main": "out/main/index.js",
+  "author": "SuperAgent",
+  "private": true,
+  "scripts": {
+    "dev": "electron-vite dev",
+    "build": "electron-vite build",
+    "start": "electron-vite preview",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "dist:mac": "electron-vite build && electron-builder --mac --arm64 && rm -rf dist/mac-arm64"
+  },
+  "dependencies": {
+    "@larksuiteoapi/node-sdk": "^1.78.0",
+    "@wecom/aibot-node-sdk": "^1.0.7",
+    "dingtalk-stream": "^2.1.6-beta.1",
+    "lucide-react": "^1.92.0",
+    "qrcode": "^1.5.4",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "react-markdown": "^10.1.0",
+    "remark-gfm": "^4.0.1"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "@types/qrcode": "^1.5.6",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "electron": "^45.7.0",
+    "electron-builder": "^26.18.0",
+    "electron-vite": "^6.0.0",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.4"
+  }
+}

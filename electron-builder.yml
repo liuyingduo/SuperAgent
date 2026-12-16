@@ -1,0 +1,28 @@
+appId: com.xuanshu.superagent
+productName: 玄枢
+directories:
+  buildResources: build
+  output: dist
+files:
+  - out/**
+  - package.json
+mac:
+  category: public.app-category.productivity
+  target:
+    - target: dmg
+    - target: zip
+  icon: build/icon.icns
+  darkModeSupport: true
+  hardenedRuntime: false
+  identity: "-"
+  entitlements: build/entitlements.mac.plist
+  entitlementsInherit: build/entitlements.mac.plist
+  extendInfo:
+    NSMicrophoneUsageDescription: 玄枢需要使用麦克风与你进行语音对话。
+dmg:
+  title: 玄枢
+  background: null
+  window:
+    width: 540
+    height: 380
+npmRebuild: false
