@@ -31,3 +31,4 @@ dmg:
     width: 540
     height: 380
 npmRebuild: false
+afterSign: build/after-sign.cjs

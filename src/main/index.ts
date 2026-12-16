@@ -1,4 +1,4 @@
-import { app, BrowserWindow, globalShortcut, ipcMain, nativeTheme, Notification, session, shell, systemPreferences } from 'electron'
+import { app, BrowserWindow, desktopCapturer, globalShortcut, ipcMain, nativeTheme, Notification, session, shell, systemPreferences } from 'electron'
 import { existsSync, mkdirSync } from 'fs'
 import { isAbsolute, join } from 'path'
 import { Store } from './store'
@@ -269,6 +269,10 @@ app.whenReady().then(() => {
       if (await systemPreferences.askForMediaAccess('microphone')) return
     }
     if (kind === 'accessibility') systemPreferences.isTrustedAccessibilityClient(true)
+    // 录屏：macOS 只有在应用真的请求过一次截屏后，才会把它列进「录屏与系统录音」并弹出授权提示
+    if (kind === 'screen' && systemPreferences.getMediaAccessStatus('screen') !== 'granted') {
+      await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: 1, height: 1 } }).catch(() => undefined)
+    }
     const pane = { accessibility: 'Privacy_Accessibility', screen: 'Privacy_ScreenCapture', microphone: 'Privacy_Microphone' }[kind]
     if (pane) await shell.openExternal(`x-apple.systempreferences:com.apple.preference.security?${pane}`)
   })
