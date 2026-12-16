@@ -1141,6 +1141,8 @@ textarea {
   position: fixed;
   inset: 0;
   z-index: 50;
+  pointer-events: auto;
+  -webkit-app-region: no-drag;
   background: rgba(0, 0, 0, 0.6);
   backdrop-filter: blur(10px);
   animation: fade 0.35s var(--ease) both;

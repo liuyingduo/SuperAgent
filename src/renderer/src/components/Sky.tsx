@@ -1,4 +1,5 @@
 import { useEffect, useState, type ReactElement } from 'react'
+import { createPortal } from 'react-dom'
 import { X } from 'lucide-react'
 import { api } from '../api'
 import type { SkyPermissions } from '../../../shared/types'
@@ -39,15 +40,18 @@ export function SkyButton({ onError }: { onError: (msg: string) => void }): Reac
         <span className="sky-dot" />
         Turn to Sky
       </button>
-      {sheet && (
-        <SkySheet
-          onClose={() => setSheet(false)}
-          onReady={() => {
-            setSheet(false)
-            void go()
-          }}
-        />
-      )}
+      {/* 按钮在标题栏里，标题栏不接收点击且是拖动区；面板必须挂到 body 上 */}
+      {sheet &&
+        createPortal(
+          <SkySheet
+            onClose={() => setSheet(false)}
+            onReady={() => {
+              setSheet(false)
+              void go()
+            }}
+          />,
+          document.body
+        )}
     </>
   )
 }
