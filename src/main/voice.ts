@@ -191,3 +191,31 @@ export async function testDashscope(s: Settings): Promise<{ ok: boolean; detail:
   }
   return { ok: true, detail: parts.join('；') }
 }
+
+/** 合成一段 Ogg Opus 语音（飞书语音消息的格式），返回音频与时长 */
+export async function ttsOpus(s: Settings, text: string): Promise<{ audio: Buffer; durationMs: number }> {
+  need(s)
+  const json = await post(
+    s,
+    `${dashscopeHost(s)}/api/v1/services/audio/tts/SpeechSynthesizer`,
+    { model: isAudioLine(s.ttsModel) ? s.ttsModel : 'qwen-audio-3.0-tts-plus', input: { text, voice: s.ttsVoice, format: 'opus', sample_rate: 48000 } },
+    '语音合成'
+  )
+  const a = json.output?.audio
+  let audio: Buffer
+  if (a?.data) audio = Buffer.from(a.data, 'base64')
+  else if (a?.url) {
+    const r = await fetch(a.url)
+    if (!r.ok) throw new Error(`音频下载失败（${r.status}）`)
+    audio = Buffer.from(await r.arrayBuffer())
+  } else throw new Error('语音合成未返回音频')
+  return { audio, durationMs: oggDurationMs(audio) }
+}
+
+/** Ogg 时长：最后一页的 granule position ÷ 48000 */
+export function oggDurationMs(buf: Buffer): number {
+  const i = buf.lastIndexOf('OggS')
+  if (i < 0 || i + 14 > buf.length) return 0
+  const g = Number(buf.readBigInt64LE(i + 6))
+  return g > 0 ? Math.round((g / 48000) * 1000) : 0
+}

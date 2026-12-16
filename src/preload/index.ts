@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
-import type { BoardState, ChatEvent, CoderId, GatewayState, SuperAgentAPI, TtsChunk } from '../shared/types'
+import type { BoardState, ChatEvent, CoderId, GatewayState, SkyState, SuperAgentAPI, TtsChunk } from '../shared/types'
 
 const on = <T>(channel: string, cb: (v: T) => void): (() => void) => {
   const h = (_e: IpcRendererEvent, v: T): void => cb(v)
@@ -57,7 +57,21 @@ const api: SuperAgentAPI = {
   removeContact: (id, sender) => ipcRenderer.invoke('gateway:remove', id, sender),
   weixinLogin: () => ipcRenderer.invoke('gateway:wx-login'),
   weixinPin: (code) => ipcRenderer.invoke('gateway:wx-pin', code),
-  weixinLogout: () => ipcRenderer.invoke('gateway:wx-logout')
+  weixinLogout: () => ipcRenderer.invoke('gateway:wx-logout'),
+  skyPermissions: () => ipcRenderer.invoke('sky:perms'),
+  skyOpenPermission: (kind) => ipcRenderer.invoke('sky:open-perm', kind),
+  skyStart: () => ipcRenderer.invoke('sky:start'),
+  skyStop: () => ipcRenderer.invoke('sky:stop'),
+  onSkyActive: (cb) => on<boolean>('sky:active', cb),
+  cancelReminder: (id) => ipcRenderer.invoke('reminder:cancel', id),
+  onReminder: (cb) => on<string>('reminder', cb),
+  skyScreen: () => ipcRenderer.invoke('sky:screen'),
+  onSkyState: (cb) => on<SkyState>('sky:state', cb),
+  onSkyAudio: (cb) => on<Uint8Array>('sky:audio', cb),
+  onSkyFlush: (cb) => on<void>('sky:flush', () => cb()),
+  skyMic: (pcm) => ipcRenderer.send('sky:mic', pcm),
+  skyCancel: () => ipcRenderer.send('sky:cancel'),
+  skyHover: (inside) => ipcRenderer.send('sky:hover', inside)
 }
 
 contextBridge.exposeInMainWorld('api', api)

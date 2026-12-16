@@ -2438,3 +2438,258 @@ textarea {
 .ctx-meter.busy svg {
   animation: spin 1.2s linear infinite;
 }
+
+/* ───────── Sky 模式入口 ───────── */
+@property --sky-a {
+  syntax: '<angle>';
+  inherits: false;
+  initial-value: 0deg;
+}
+.sky-btn {
+  -webkit-app-region: no-drag;
+  pointer-events: auto;
+  position: relative;
+  margin-left: 14px;
+  height: 24px;
+  padding: 0 12px 0 10px;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  color: #e9f1f6;
+  background: #0b0b0c;
+  isolation: isolate;
+  transition: transform 0.3s var(--ease), box-shadow 0.3s var(--ease);
+}
+.sky-btn::before {
+  content: '';
+  position: absolute;
+  inset: -1px;
+  z-index: -1;
+  border-radius: inherit;
+  padding: 1px;
+  background: conic-gradient(from var(--sky-a), #5aa4ae, #3de1ad, #ffb61e, #db5a6b, #cca4e3, #4c8dae, #5aa4ae);
+  -webkit-mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  animation: sky-spin 5s linear infinite;
+}
+.sky-btn:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 0 22px rgba(90, 164, 174, 0.35);
+}
+.sky-btn:hover::before {
+  animation-duration: 1.6s;
+}
+.sky-btn.busy {
+  opacity: 0.6;
+}
+.sky-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 30%, #fff, #5aa4ae 60%);
+  box-shadow: 0 0 8px #5aa4ae;
+  animation: sky-breathe 2.4s ease-in-out infinite;
+}
+@keyframes sky-spin {
+  to {
+    --sky-a: 360deg;
+  }
+}
+@keyframes sky-breathe {
+  50% {
+    transform: scale(0.7);
+    opacity: 0.7;
+  }
+}
+.sky-sheet {
+  width: min(520px, 92vw);
+}
+.sky-sheet header h2 {
+  letter-spacing: 0.08em;
+}
+.sky-sheet header p {
+  line-height: 1.7;
+}
+.sky-perms {
+  padding: 14px 20px 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.sky-perm {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.02);
+}
+.sky-perm .state {
+  width: 22px;
+  height: 22px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--haitang);
+  background: rgba(219, 90, 107, 0.12);
+}
+.sky-perm.ok .state {
+  color: var(--feicui);
+  background: rgba(61, 225, 173, 0.12);
+}
+.sky-perm > div {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.sky-perm b {
+  font-size: 13px;
+  font-weight: 600;
+}
+.sky-perm b em {
+  margin-left: 8px;
+  font-style: normal;
+  font-size: 10px;
+  font-weight: 500;
+  color: var(--fg-4);
+}
+.sky-perm > div > span {
+  font-size: 11.5px;
+  color: var(--fg-3);
+}
+.sky-perm button {
+  height: 26px;
+  padding: 0 12px;
+  border-radius: 8px;
+  font-size: 11.5px;
+  color: var(--fg);
+  border: 1px solid var(--line-2);
+}
+.sky-perm button:hover {
+  background: rgba(255, 255, 255, 0.06);
+}
+.sky-perm .granted {
+  font-size: 11.5px;
+  color: var(--feicui);
+}
+.sky-note {
+  margin: 8px 22px 16px;
+  font-size: 11px;
+  line-height: 1.7;
+  color: var(--fg-4);
+}
+.primary:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+  box-shadow: none;
+}
+.msg .sky-tag {
+  margin-left: 6px;
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  color: #5aa4ae;
+}
+
+/* ───────── 定时提醒 ───────── */
+.rem {
+  margin-bottom: 26px;
+}
+.rem-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.rem-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 7px 4px;
+  border-radius: 7px;
+  animation: rise 0.6s var(--ease) both;
+}
+.rem-row:hover {
+  background: rgba(255, 255, 255, 0.025);
+}
+.rem-ico {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  margin-top: 1px;
+  border-radius: 6px;
+  display: grid;
+  place-items: center;
+  color: var(--hupo);
+  background: rgba(217, 138, 61, 0.1);
+  box-shadow: inset 0 0 0 1px rgba(217, 138, 61, 0.18);
+}
+.rem-row.task .rem-ico {
+  color: var(--mulan);
+  background: rgba(217, 166, 200, 0.1);
+  box-shadow: inset 0 0 0 1px rgba(217, 166, 200, 0.2);
+}
+.rem-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.rem-text {
+  font-size: 12.5px;
+  color: var(--fg);
+  line-height: 1.45;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+.rem-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 10.5px;
+  color: var(--fg-3);
+}
+.rem-meta b {
+  font-weight: 500;
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--fg-2);
+}
+.rem-meta i {
+  font-style: normal;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 0 5px;
+  height: 15px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.05);
+}
+.rem-meta em {
+  margin-left: auto;
+  font-style: normal;
+  font-family: var(--mono);
+  font-size: 9.5px;
+  color: var(--fg-4);
+}
+.rem-row .todo-del {
+  opacity: 0;
+  flex: none;
+}
+.rem-row:hover .todo-del {
+  opacity: 1;
+}

@@ -1,5 +1,5 @@
 // 浏览器预览用的演示接口（Electron 环境下不会使用）
-import type { AppState, BoardState, ChatEvent, CoderId, CoderInfo, SuperAgentAPI, GatewayState, SubAgent, Task, TtsChunk } from '../../shared/types'
+import type { AppState, BoardState, ChatEvent, CoderId, CoderInfo, SuperAgentAPI, GatewayState, SkyState, SubAgent, Task, TtsChunk } from '../../shared/types'
 
 export function createMockApi(): SuperAgentAPI {
   const now = Date.now()
@@ -18,8 +18,9 @@ export function createMockApi(): SuperAgentAPI {
       userName: '', deepseekKey: '', deepseekBase: 'https://api.deepseek.com', mainModel: 'deepseek-flash',
       subModel: 'deepseek-v4-pro', mainThinking: false, subThinking: true, dashscopeKey: '',
       dashscopeBase: 'https://dashscope.aliyuncs.com', dashscopeWorkspace: '', asrModel: 'qwen-audio-3.0-asr-flash',
-      ttsModel: 'qwen-audio-3.0-tts-plus', ttsVoice: 'longanlingxin', autoSpeak: true, voiceFast: true, channels: {}, contextWindow: 0, compactAt: 0.9,
-      coders: {}, defaultCoder: 'auto', coderAutonomy: true
+      ttsModel: 'qwen-audio-3.0-tts-plus', ttsVoice: 'longanlingxin', autoSpeak: true, voiceFast: true, channels: {}, channelVoiceReply: true, reminderSpeak: true, contextWindow: 0, compactAt: 0.9,
+      coders: {}, defaultCoder: 'auto', coderAutonomy: true,
+      skyModel: 'auto', skyVoice: '', skyDelay: 3, skyVisionModel: 'qwen3.8-flash'
     },
     projects: [
       { id: 'p1', name: '品牌官网焕新', description: '以东方美学重塑品牌官网', color: 'feicui', status: 'active', createdAt: now },
@@ -42,6 +43,10 @@ export function createMockApi(): SuperAgentAPI {
       agent('a3', '析微', '市场研究员', 'hupo', 'p2', 'working', '比对二十家门店价格带'),
       agent('a4', '观澜', '行业分析师', 'jibai', 'p2', 'done', '已交付')
     ],
+    reminders: [
+      { id: 'r1', text: '该给张总回电话了', at: Date.now() + 3 * 3600_000, repeat: 'none', kind: 'remind', createdAt: Date.now() },
+      { id: 'r2', text: '整理昨天各项目的进展，写一份早报', at: Date.now() + 20 * 3600_000, repeat: 'weekdays', kind: 'task', via: { channel: 'feishu', chat: 'oc', name: '小刘' }, createdAt: Date.now() }
+    ],
     messages: [
       { id: 'm1', role: 'user', content: '帮我把官网改版的事推进一下，要有东方气质。', createdAt: now - 300000 },
       {
@@ -55,7 +60,7 @@ export function createMockApi(): SuperAgentAPI {
 
   const boardCbs = new Set<(b: BoardState) => void>()
   const chatCbs = new Set<(e: ChatEvent) => void>()
-  const pushBoard = (): void => boardCbs.forEach((cb) => cb({ projects: [...state.projects], tasks: [...state.tasks], agents: state.agents.map((a) => ({ ...a })) }))
+  const pushBoard = (): void => boardCbs.forEach((cb) => cb({ projects: [...state.projects], tasks: [...state.tasks], agents: state.agents.map((a) => ({ ...a })), reminders: [...state.reminders] }))
   const lines: Record<string, string[]> = {
     a1: ['撰写 · 首页主标语第三稿', '推敲「静水流深」的语感', '写入《首页文案.md》', '润色品牌故事段落'],
     a2: ['推敲导航层级', '绘制站点地图', '对照竞品信息结构', '撰写 · 产品页模块说明'],
@@ -224,7 +229,40 @@ export function createMockApi(): SuperAgentAPI {
       state.settings.channels.weixin = { enabled: false, policy: 'pairing', allow: [], creds: {} }
       gw.status.weixin = { state: 'off', detail: '未启用' }
       gwEmit()
-    }
+    },
+    // ── Sky 模式（预览：循环演示各个阶段） ──
+    skyPermissions: async () => ({ accessibility: false, screen: true, microphone: true }),
+    skyOpenPermission: async () => undefined,
+    skyStart: async () => ({ ok: true }),
+    skyStop: async () => undefined,
+    onSkyActive: () => () => undefined,
+    cancelReminder: async (id) => {
+      state.reminders = state.reminders.filter((r) => r.id !== id)
+      pushBoard()
+    },
+    onReminder: () => () => undefined,
+    skyScreen: async () => ({ w: 1470, h: 956, menubar: 33, notch: { width: 179, height: 32 } }),
+    onSkyState: (cb) => {
+      const demo = SKY_DEMO
+      let i = 0
+      const step = (): void => {
+        const st = demo[i % demo.length]
+        cb(st.countdown ? { ...st, countdown: { ...st.countdown, until: Date.now() + st.countdown.ms } } : st)
+        i++
+      }
+      // 预览时可用 ?sky=序号 固定在某个阶段
+      const fixed = new URLSearchParams(location.search).get('sky')
+      if (fixed !== null) i = Number(fixed)
+      step()
+      if (fixed !== null) return () => undefined
+      const t = setInterval(step, 2600)
+      return () => clearInterval(t)
+    },
+    onSkyAudio: () => () => undefined,
+    onSkyFlush: () => () => undefined,
+    skyMic: () => undefined,
+    skyCancel: () => undefined,
+    skyHover: () => undefined
   }
 }
 
@@ -235,3 +273,14 @@ const MOCK_QR =
       Array.from({ length: 160 }, (_, i) => `<rect x="${(i * 7) % 21}" y="${Math.floor((i * 13) / 21) % 21}" width="1" height="1"/>`).join('') +
       '<rect x="0" y="0" width="7" height="7" fill="none" stroke="#000"/><rect x="14" y="0" width="7" height="7" fill="none" stroke="#000"/><rect x="0" y="14" width="7" height="7" fill="none" stroke="#000"/></svg>'
   )
+
+const SKY_DEMO: SkyState[] = [
+  { phase: 'listening', model: 'qwen-audio-3.0-realtime-plus' },
+  { phase: 'hearing', user: '帮我在微信里给张三发一句晚上七点见' },
+  { phase: 'thinking', user: '帮我在微信里给张三发一句晚上七点见' },
+  { phase: 'acting', user: '帮我在微信里给张三发一句晚上七点见', action: '打开「微信」', rect: { x: 640, y: 420, w: 190, h: 44 } },
+  { phase: 'acting', user: '帮我在微信里给张三发一句晚上七点见', action: '点击「张三」', rect: { x: 180, y: 300, w: 250, h: 62 } },
+  { phase: 'countdown', user: '帮我在微信里给张三发一句晚上七点见', action: '即将发送「晚上七点见」', rect: { x: 980, y: 860, w: 70, h: 30 }, countdown: { label: '发送「晚上七点见」', ms: 3000, until: 0 } },
+  { phase: 'speaking', reply: '发好了，告诉张三晚上七点见。' },
+  { phase: 'paused', action: '你接管了 · 说话即可继续' }
+]

@@ -83,6 +83,7 @@ function Message({ m }: { m: ChatMessage }) {
     return (
       <div className="msg user">
         {m.via && <span className="via">{VIA_CN[m.via.channel]} · {m.via.name}</span>}
+        {m.sky && <span className="via">Sky · 语音</span>}
         <div className="bubble">{m.content}</div>
       </div>
     )
@@ -90,6 +91,7 @@ function Message({ m }: { m: ChatMessage }) {
   return (
     <div className="msg assistant">
       {m.via && <span className="via">已回复到{VIA_CN[m.via.channel]}</span>}
+      {m.sky && <span className="via">Sky · 在屏幕上操作</span>}
       {m.tools && m.tools.length > 0 && <Tools list={m.tools} />}
       <div className="md">
         <ReactMarkdown remarkPlugins={[remarkGfm]}>{m.content}</ReactMarkdown>

@@ -1,6 +1,6 @@
-import { useMemo, useState } from 'react'
-import { Check, Plus, RotateCcw, Trash2, X } from 'lucide-react'
-import type { BoardState, Project, Task, TaskStatus } from '../../../shared/types'
+import { useEffect, useMemo, useState } from 'react'
+import { AlarmClock, Check, Plus, Repeat, RotateCcw, Sparkles, Trash2, X } from 'lucide-react'
+import type { BoardState, Project, Reminder, ReminderRepeat, Task, TaskStatus } from '../../../shared/types'
 import { api } from '../api'
 import { colorOf } from '../../../shared/palette'
 import { Constellation } from './Constellation'
@@ -36,6 +36,7 @@ export function RightSidebar({ board, focusProject, onAgent }: Props) {
   return (
     <aside className="side side-right">
       <div className="side-scroll">
+        {board.reminders?.length > 0 && <Reminders list={board.reminders} />}
         <header className="sec-head">
           <span className="sec-title">待办</span>
           <span className="sec-meta">TASKS · {pad2(open)} OPEN</span>
@@ -66,6 +67,68 @@ export function RightSidebar({ board, focusProject, onAgent }: Props) {
         </ul>
       </div>
     </aside>
+  )
+}
+
+const REPEAT_CN: Record<ReminderRepeat, string> = { none: '', hourly: '每小时', daily: '每天', weekdays: '工作日', weekly: '每周', monthly: '每月' }
+const CH_CN: Record<string, string> = { weixin: '微信', feishu: '飞书', dingtalk: '钉钉', wecom: '企业微信' }
+const WEEK = ['日', '一', '二', '三', '四', '五', '六']
+
+function when(ms: number, now: number): { day: string; time: string; left: string } {
+  const d = new Date(ms)
+  const time = `${pad2(d.getHours())}:${pad2(d.getMinutes())}`
+  const day0 = new Date(now).setHours(0, 0, 0, 0)
+  const diff = Math.round((new Date(ms).setHours(0, 0, 0, 0) - day0) / 86400_000)
+  const day = diff === 0 ? '今天' : diff === 1 ? '明天' : diff === 2 ? '后天' : `${d.getMonth() + 1}月${d.getDate()}日 周${WEEK[d.getDay()]}`
+  const m = Math.max(0, Math.round((ms - now) / 60_000))
+  const left = m < 1 ? '即将' : m < 60 ? `${m} 分钟后` : m < 48 * 60 ? `${Math.floor(m / 60)} 小时${m % 60 && m < 600 ? ` ${m % 60} 分` : ''}后` : `${Math.round(m / 1440)} 天后`
+  return { day, time, left }
+}
+
+/** 定时提醒 / 定时任务 */
+function Reminders({ list }: { list: Reminder[] }) {
+  const [now, setNow] = useState(Date.now())
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 30_000)
+    return () => clearInterval(t)
+  }, [])
+  const sorted = [...list].sort((a, b) => a.at - b.at)
+  return (
+    <section className="rem">
+      <header className="sec-head">
+        <span className="sec-title">定时</span>
+        <span className="sec-meta">SCHEDULE · {pad2(list.length)}</span>
+      </header>
+      <ul className="rem-list">
+        {sorted.map((r) => {
+          const w = when(r.at, now)
+          return (
+            <li key={r.id} className={`rem-row ${r.kind}`} title={r.text}>
+              <span className="rem-ico">{r.kind === 'task' ? <Sparkles size={12} strokeWidth={1.6} /> : <AlarmClock size={12} strokeWidth={1.6} />}</span>
+              <span className="rem-main">
+                <span className="rem-text">{r.text}</span>
+                <span className="rem-meta">
+                  <b>
+                    {w.day} {w.time}
+                  </b>
+                  {r.repeat !== 'none' && (
+                    <i>
+                      <Repeat size={9} strokeWidth={1.8} />
+                      {REPEAT_CN[r.repeat]}
+                    </i>
+                  )}
+                  {r.via && <i>{CH_CN[r.via.channel]}</i>}
+                  <em>{w.left}</em>
+                </span>
+              </span>
+              <button className="todo-del" title={r.kind === 'task' ? '取消定时任务' : '取消提醒'} onClick={() => void api.cancelReminder(r.id)}>
+                <X size={11} strokeWidth={1.6} />
+              </button>
+            </li>
+          )
+        })}
+      </ul>
+    </section>
   )
 }
 

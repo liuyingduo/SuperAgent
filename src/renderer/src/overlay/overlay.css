@@ -1,0 +1,549 @@
+@property --a {
+  syntax: '<angle>';
+  inherits: false;
+  initial-value: 0deg;
+}
+
+* {
+  box-sizing: border-box;
+}
+html,
+body,
+#root {
+  margin: 0;
+  width: 100%;
+  height: 100%;
+  background: transparent;
+  overflow: hidden;
+  font-family: -apple-system, 'PingFang SC', 'Helvetica Neue', sans-serif;
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+  cursor: default;
+}
+/* 浏览器预览时垫一张深色「桌面」，方便看效果 */
+body.mock {
+  background: radial-gradient(1200px 700px at 30% 30%, #2a3442, #0d1117 70%);
+}
+
+.sky {
+  position: fixed;
+  inset: 0;
+  --tone: #5aa4ae;
+}
+
+/* ───────── 屏幕边缘流光 ───────── */
+.edge {
+  position: fixed;
+  inset: 0;
+  border-radius: 11px;
+  padding: 2.5px;
+  background: conic-gradient(from var(--a), #5aa4ae, #3de1ad, #ffb61e, #db5a6b, #cca4e3, #4c8dae, #5aa4ae);
+  -webkit-mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  animation: spin 8s linear infinite;
+  opacity: 0.45;
+  transition: opacity 0.6s ease, filter 0.6s ease;
+  pointer-events: none;
+}
+.edge-soft {
+  position: fixed;
+  inset: 0;
+  border-radius: 11px;
+  box-shadow:
+    inset 0 0 36px 4px color-mix(in srgb, var(--tone) 50%, transparent),
+    inset 0 0 120px 10px color-mix(in srgb, var(--tone) 14%, transparent);
+  opacity: 0.25;
+  transition: opacity 0.6s ease, box-shadow 0.6s ease;
+  pointer-events: none;
+}
+@keyframes spin {
+  to {
+    --a: 360deg;
+  }
+}
+.edge.e-connecting {
+  opacity: 0.35;
+  animation-duration: 3s;
+}
+.edge.e-hearing {
+  opacity: 0.95;
+  animation-duration: 5s;
+}
+.edge-soft.e-hearing {
+  opacity: 0.55;
+}
+.edge.e-thinking {
+  opacity: 0.75;
+  animation-duration: 2.6s;
+}
+.edge.e-acting {
+  opacity: 1;
+  animation-duration: 2s;
+}
+.edge-soft.e-acting {
+  opacity: 0.7;
+}
+.edge.e-speaking {
+  opacity: 0.6;
+}
+.edge-soft.e-speaking {
+  opacity: 0.35;
+}
+.edge.e-countdown,
+.edge.e-error {
+  background: #db5a6b;
+  animation: pulse 0.9s ease-in-out infinite;
+  opacity: 1;
+}
+.edge-soft.e-countdown {
+  opacity: 0.8;
+  animation: pulse 0.9s ease-in-out infinite;
+}
+.edge.e-paused {
+  filter: grayscale(1) brightness(0.8);
+  opacity: 0.35;
+  animation-play-state: paused;
+}
+.edge-soft.e-paused {
+  opacity: 0.12;
+}
+@keyframes pulse {
+  50% {
+    opacity: 0.45;
+  }
+}
+
+/* ───────── 刘海岛 ───────── */
+.island {
+  position: fixed;
+  top: 0;
+  left: 50%;
+  transform: translateX(-50%);
+  background: #000;
+  color: #e9f1f6;
+  border-radius: 0 0 14px 14px;
+  overflow: visible;
+  transition:
+    width 0.5s cubic-bezier(0.2, 0.9, 0.25, 1.12),
+    height 0.5s cubic-bezier(0.2, 0.9, 0.25, 1.12),
+    border-radius 0.5s cubic-bezier(0.2, 0.9, 0.25, 1.12),
+    box-shadow 0.5s ease;
+  box-shadow: 0 0 0 0 transparent;
+  z-index: 10;
+}
+.island.open {
+  border-radius: 0 0 26px 26px;
+  box-shadow:
+    0 18px 50px rgba(0, 0, 0, 0.55),
+    0 0 0 0.5px rgba(255, 255, 255, 0.06),
+    0 6px 40px -10px color-mix(in srgb, var(--tone) 55%, transparent);
+}
+.island.floating {
+  top: 8px;
+  border-radius: 18px;
+}
+.island.floating.open {
+  border-radius: 26px;
+}
+/* 与屏幕上沿相接处的内凹圆角，让岛像是从刘海里长出来的 */
+.ear {
+  position: absolute;
+  top: 0;
+  width: 12px;
+  height: 12px;
+}
+.ear.l {
+  left: -12px;
+  background: radial-gradient(circle at 0 100%, transparent 11.5px, #000 12px);
+}
+.ear.r {
+  right: -12px;
+  background: radial-gradient(circle at 100% 100%, transparent 11.5px, #000 12px);
+}
+.island > * {
+  position: relative;
+}
+.bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.wing {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  height: 100%;
+  min-width: 0;
+}
+.wing.left {
+  justify-content: flex-start;
+  padding-left: 16px;
+  gap: 8px;
+}
+.wing.right {
+  justify-content: flex-end;
+  padding-right: 16px;
+}
+.brand {
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  color: color-mix(in srgb, var(--tone) 80%, #fff);
+  animation: fadeIn 0.4s ease both;
+}
+
+.orb {
+  position: relative;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 30%, #fff 0, color-mix(in srgb, var(--tone) 85%, #fff) 30%, var(--tone) 62%, color-mix(in srgb, var(--tone) 40%, #000) 100%);
+  box-shadow:
+    0 0 10px 1px color-mix(in srgb, var(--tone) 70%, transparent),
+    0 0 22px 4px color-mix(in srgb, var(--tone) 30%, transparent);
+  transition: background 0.5s, box-shadow 0.5s;
+  animation: breathe 2.6s ease-in-out infinite;
+}
+.orb i {
+  position: absolute;
+  inset: -5px;
+  border-radius: 50%;
+  border: 1.5px solid color-mix(in srgb, var(--tone) 60%, transparent);
+  opacity: 0;
+}
+.o-hearing,
+.o-acting,
+.o-thinking {
+  animation-duration: 1s;
+}
+.o-hearing i,
+.o-acting i {
+  animation: halo 1.2s ease-out infinite;
+}
+.o-thinking i {
+  border-style: dashed;
+  opacity: 0.8;
+  animation: rot 1.6s linear infinite;
+}
+@keyframes breathe {
+  50% {
+    transform: scale(0.82);
+    filter: brightness(0.85);
+  }
+}
+@keyframes halo {
+  from {
+    opacity: 0.9;
+    transform: scale(0.6);
+  }
+  to {
+    opacity: 0;
+    transform: scale(1.6);
+  }
+}
+@keyframes rot {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.wave {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  height: 16px;
+}
+.wave i {
+  display: block;
+  width: 3px;
+  height: 16px;
+  border-radius: 2px;
+  background: linear-gradient(to top, color-mix(in srgb, var(--tone) 70%, transparent), color-mix(in srgb, var(--tone) 35%, #fff));
+  transform: scaleY(0.2);
+  transform-origin: center;
+  transition: background 0.5s;
+}
+
+.ring {
+  position: relative;
+  width: 22px;
+  height: 22px;
+  display: grid;
+  place-items: center;
+}
+.ring svg {
+  position: absolute;
+  inset: 0;
+  transform: rotate(-90deg);
+}
+.ring circle {
+  fill: none;
+  stroke-width: 2.4;
+}
+.ring .track {
+  stroke: rgba(219, 90, 107, 0.22);
+}
+.ring .prog {
+  stroke: #db5a6b;
+  stroke-linecap: round;
+  animation: drain linear forwards;
+}
+.ring b {
+  font-size: 11px;
+  font-weight: 700;
+  color: #ff8a98;
+  font-variant-numeric: tabular-nums;
+}
+@keyframes drain {
+  from {
+    stroke-dashoffset: 0;
+  }
+  to {
+    stroke-dashoffset: var(--c);
+  }
+}
+
+.body {
+  position: absolute;
+  top: var(--bar);
+  left: 0;
+  right: 0;
+  padding: 8px 22px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  opacity: 0;
+  transform: translateY(-6px);
+  transition:
+    opacity 0.25s ease,
+    transform 0.35s ease;
+  pointer-events: none;
+}
+.island.open .body {
+  opacity: 1;
+  transform: none;
+  transition-delay: 0.12s;
+  pointer-events: auto;
+}
+.user {
+  font-size: 12.5px;
+  color: rgba(233, 241, 246, 0.5);
+  line-height: 1.5;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.action {
+  display: inline-flex;
+  align-self: flex-start;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  padding: 5px 12px 5px 10px;
+  border-radius: 999px;
+  font-size: 12.5px;
+  color: color-mix(in srgb, var(--tone) 70%, #fff);
+  background: color-mix(in srgb, var(--tone) 12%, transparent);
+  border: 0.5px solid color-mix(in srgb, var(--tone) 40%, transparent);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  animation: slideIn 0.35s cubic-bezier(0.2, 0.9, 0.3, 1.2) both;
+}
+.spark {
+  width: 6px;
+  height: 6px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--tone);
+  box-shadow: 0 0 8px var(--tone);
+  animation: breathe 0.9s ease-in-out infinite;
+}
+.reply {
+  font-size: 14.5px;
+  line-height: 1.6;
+  color: #e9f1f6;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.err {
+  font-size: 13px;
+  line-height: 1.55;
+  color: #ff8a98;
+}
+.cd {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: rgba(219, 90, 107, 0.1);
+  border: 0.5px solid rgba(219, 90, 107, 0.45);
+  animation: slideIn 0.35s cubic-bezier(0.2, 0.9, 0.3, 1.2) both;
+}
+.cd-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.cd-text b {
+  font-size: 14px;
+  color: #ffd2d8;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.cd-text span {
+  font-size: 11.5px;
+  color: rgba(255, 210, 216, 0.6);
+}
+.cd-cancel {
+  flex: none;
+  border: none;
+  border-radius: 999px;
+  padding: 6px 16px;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  color: #fff;
+  background: #db5a6b;
+  cursor: pointer;
+}
+.cd-cancel:hover {
+  filter: brightness(1.12);
+}
+.foot {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 11px;
+  color: rgba(233, 241, 246, 0.36);
+}
+.foot .keys {
+  margin-left: auto;
+}
+.exit {
+  width: 20px;
+  height: 20px;
+  border: none;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.08);
+  color: rgba(233, 241, 246, 0.6);
+  font-size: 10px;
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+}
+.exit:hover {
+  background: rgba(219, 90, 107, 0.8);
+  color: #fff;
+}
+
+/* ───────── 动作落点 ───────── */
+.hl {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  --hl: #ffb61e;
+}
+.hl.danger {
+  --hl: #db5a6b;
+}
+.hl-box {
+  position: fixed;
+  border-radius: 10px;
+  border: 2px solid var(--hl);
+  box-shadow:
+    0 0 0 4px color-mix(in srgb, var(--hl) 22%, transparent),
+    0 0 26px 2px color-mix(in srgb, var(--hl) 70%, transparent),
+    inset 0 0 18px color-mix(in srgb, var(--hl) 30%, transparent);
+  animation:
+    hlIn 0.38s cubic-bezier(0.2, 0.9, 0.3, 1.35) 0.22s both,
+    hlOut 0.5s ease 1.3s forwards;
+}
+.hl.danger .hl-box {
+  animation:
+    hlIn 0.38s cubic-bezier(0.2, 0.9, 0.3, 1.35) 0.22s both,
+    pulse 0.9s ease-in-out 0.6s infinite;
+}
+.hl-ripple {
+  position: fixed;
+  width: 14px;
+  height: 14px;
+  margin: -7px 0 0 -7px;
+  border-radius: 50%;
+  border: 2px solid var(--hl);
+  animation: ripple 0.8s ease-out 0.34s both;
+}
+.hl-comet {
+  position: fixed;
+  width: 14px;
+  height: 14px;
+  margin: -7px 0 0 -7px;
+  border-radius: 50%;
+  background: radial-gradient(circle, #fff 0, #fff 25%, var(--hl) 55%, transparent 72%);
+  box-shadow: 0 0 20px 6px color-mix(in srgb, var(--hl) 70%, transparent);
+  animation:
+    comet 0.36s cubic-bezier(0.35, 0.6, 0.2, 1) both,
+    fadeOut 0.6s ease 0.6s forwards;
+}
+@keyframes hlIn {
+  from {
+    opacity: 0;
+    transform: scale(1.25);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes hlOut {
+  to {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+}
+@keyframes ripple {
+  from {
+    opacity: 1;
+    transform: scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: scale(6);
+  }
+}
+@keyframes comet {
+  from {
+    transform: translate(var(--dx), var(--dy)) scale(0.6);
+    opacity: 0.2;
+  }
+  to {
+    transform: none;
+    opacity: 1;
+  }
+}
+@keyframes fadeOut {
+  to {
+    opacity: 0;
+  }
+}
+@keyframes fadeIn {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes slideIn {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.97);
+  }
+}

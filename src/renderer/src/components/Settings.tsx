@@ -86,7 +86,7 @@ export function Settings({ initial, onClose, onSaved }: { initial: S; onClose: (
 
         {tab === 'channels' ? (
           <div className="modal-body">
-            <ChannelsPanel />
+            <ChannelsPanel s={s} setS={setS} />
           </div>
         ) : tab === 'coders' ? (
           <div className="modal-body">
@@ -200,7 +200,47 @@ export function Settings({ initial, onClose, onSaved }: { initial: S; onClose: (
             </Field>
             <Toggle label="语音对话时朗读回复" hint="未配置百炼时使用 macOS 系统语音" on={s.autoSpeak} set={(v) => set('autoSpeak', v)} />
             <Toggle label="语音对话时快速回答" hint="语音时跳过深度思考，约快 1 秒开口；文字对话不受影响" on={s.voiceFast} set={(v) => set('voiceFast', v)} />
+            <Toggle label="到点提醒时语音播报" hint="除系统通知外，用当前音色念出提醒内容" on={s.reminderSpeak !== false} set={(v) => set('reminderSpeak', v)} />
             <Test busy={busy === 'dc'} result={dc} onTest={() => test('dc')} />
+          </section>
+
+          <section>
+            <h3>
+              <span>Sky 模式</span>
+              <em>全程用嘴操控电脑 · ⌃⌥空格</em>
+            </h3>
+            <div className="grid2">
+              <Field label="实时语音模型" hint="自动：Token Plan 用 qwen-audio-3.0-realtime-plus；填了业务空间 ID 用能看视频的全模态模型">
+                <input list="sky-models" value={s.skyModel} placeholder="auto" onChange={(e) => set('skyModel', e.target.value.trim() || 'auto')} />
+              </Field>
+              <Field label="看屏幕的视觉模型">
+                <input list="sky-vision" value={s.skyVisionModel} onChange={(e) => set('skyVisionModel', e.target.value)} />
+              </Field>
+            </div>
+            <datalist id="sky-models">
+              <option value="auto">按 Key 自动选择</option>
+              <option value="qwen-audio-3.0-realtime-plus">Qwen-Audio 3.0 实时 · Token Plan 可用</option>
+              <option value="qwen3.8-omni-flash-realtime">Qwen3.8-Omni 实时 · 能看屏幕视频，需业务空间 ID</option>
+              <option value="qwen3.5-omni-plus-realtime">Qwen3.5-Omni-Plus 实时</option>
+            </datalist>
+            <datalist id="sky-vision">
+              <option value="qwen3.8-flash">Qwen3.8-Flash · 快</option>
+              <option value="qwen3.7-plus">Qwen3.7-Plus · 更准</option>
+            </datalist>
+            <div className="grid2">
+              <Field label="发送 / 删除前等待" hint="期间动鼠标、按 Esc 或说「停」即可取消">
+                <select value={String(s.skyDelay ?? 3)} onChange={(e) => set('skyDelay', Number(e.target.value))}>
+                  {[0, 2, 3, 5, 8].map((v) => (
+                    <option key={v} value={v}>
+                      {v ? `${v} 秒` : '不等待'}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+              <Field label="Sky 音色" hint="留空沿用上面的音色">
+                <input value={s.skyVoice} placeholder={s.ttsVoice} onChange={(e) => set('skyVoice', e.target.value.trim())} />
+              </Field>
+            </div>
           </section>
 
           <section>
@@ -246,7 +286,7 @@ function Field({ label, hint, children }: { label: string; hint?: string; childr
   )
 }
 
-function Toggle({ label, hint, on, set }: { label: string; hint?: string; on: boolean; set: (v: boolean) => void }) {
+export function Toggle({ label, hint, on, set }: { label: string; hint?: string; on: boolean; set: (v: boolean) => void }) {
   return (
     <div className="toggle" onClick={() => set(!on)}>
       <span className={`switch ${on ? 'on' : ''}`}>

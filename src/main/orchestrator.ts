@@ -2,15 +2,17 @@
 import { existsSync, mkdirSync, readdirSync, rmdirSync, statSync, writeFileSync } from 'fs'
 import { homedir } from 'os'
 import { basename, dirname, isAbsolute, join, resolve as resolvePath } from 'path'
-import { findFiles, listDir, readFile } from './fstools'
+import { findFiles, guard, listDir, readFile, resolveUserPath } from './fstools'
 import { compactThreshold, contextWindow, estimateMessages, estimateText } from './context'
 import { Journal } from './journal'
+import { fmtWhen, parseWhen, REPEAT_CN, Reminders } from './reminders'
+import { isDeliverable, isRichDoc, readDocument } from './gateway/media'
 import type { ChildProcess } from 'child_process'
 import { defOf, detectCoders, killTree, prefOf, runCoder, type RunHandle } from './coders'
 import { chatStream, parseArgs, type LLMMessage, type ToolDef } from './llm'
 import { Store, uid } from './store'
 import { pickColor } from '../shared/palette'
-import type { AgentLog, ChannelId, ChatEvent, ChatMessage, ChatVia, CoderId, CoderInfo, Project, SubAgent, Task, TaskStatus } from '../shared/types'
+import type { AgentLog, ChannelId, ChatEvent, ChatMessage, ChatVia, CoderId, CoderInfo, Project, Reminder, ReminderRepeat, SubAgent, Task, TaskStatus } from '../shared/types'
 
 type Emit = (e: ChatEvent) => void
 
@@ -70,6 +72,19 @@ const MAIN_TOOLS: ToolDef[] = [
     path: { type: 'string' },
     name: { type: 'string', description: '文件名或通配，如 *.md、package.json' },
     text: { type: 'string', description: '要在文件内容里查找的文字' }
+  }, ['path']),
+  fn('set_reminder', '设定时提醒或定时任务。用户说「X 点提醒我…」「每天早上 9 点…」「半小时后叫我…」「每周一帮我整理…」时用它。到点后：remind 会弹系统通知、在对话里提醒（来自聊天软件的会发回那个聊天）；task 会让你自己在那个时间执行这件事并把结果发给用户。', {
+    text: { type: 'string', description: 'remind：提醒的内容，写成到点时直接念给用户听的一句话，如「该给张总回电话了」；task：到点要执行的事，写清楚要做什么、产出什么' },
+    when: { type: 'string', description: '本地时间，格式 YYYY-MM-DD HH:mm（参照【当前时间】换算「明天」「下周一」等）；重复提醒填第一次的时间' },
+    in_minutes: { type: 'number', description: '多少分钟后（「半小时后」= 30），与 when 二选一' },
+    repeat: { type: 'string', enum: ['none', 'hourly', 'daily', 'weekdays', 'weekly', 'monthly'], description: '重复方式，默认 none' },
+    kind: { type: 'string', enum: ['remind', 'task'], description: 'remind：只提醒（默认）；task：到点由你执行任务（查资料、写总结、检查进度等）' }
+  }, ['text']),
+  fn('cancel_reminder', '取消一个定时提醒 / 定时任务（id 见看板的【定时提醒】）。也可用于修改：先取消再重新设定。', {
+    reminder_id: { type: 'string' }
+  }, ['reminder_id']),
+  fn('send_file', '把本机上的一个文件（报告、表格、图片、PDF、压缩包等）直接发到当前聊天里。只有消息来自飞书 / 钉钉 / 企业微信 / 微信时可用；用户要「发给我 / 传过来 / 把文件给我」时用它。', {
+    path: { type: 'string', description: '文件的绝对路径' }
   }, ['path']),
   fn('recall_memory', '翻阅项目记忆：每个项目（包括已删除的）都有按日期保存的工作日志，记录了用户的要求、派了谁、做了什么、结果如何；还有主对话的历史摘要（「对话记忆」）。用户问起以前做过什么、某项目的来龙去脉、之前的结论时用它。', {
     action: { type: 'string', enum: ['list', 'read', 'search'], description: 'list：列出所有有日志的项目与日期；read：读某个项目的日志（不填日期则读概况和最近三天）；search：按关键词搜索日志' },
@@ -135,13 +150,37 @@ export class Orchestrator {
   private turnChain: Promise<unknown> = Promise.resolve()
   private turnVia?: ChatVia
   /** 子智能体的结果要回报给发起它的聊天 */
-  onOriginNote?: (via: ChatVia, text: string) => void
+  /** 渠道派出的子智能体有消息时回报；files 是要一并发回去的交付物（绝对路径） */
+  onOriginNote?: (via: ChatVia, text: string, files?: string[]) => void
+  /** 主对话的 send_file：把文件发到渠道聊天 */
+  onSendFile?: (via: ChatVia, path: string) => Promise<void>
 
   private turnText = ''
   readonly journal: Journal
 
+  readonly reminders: Reminders
+  /** 提醒到点：桌面通知、语音播报 */
+  onReminder?: (r: Reminder, text: string) => void
+
   constructor(private store: Store, private emit: Emit) {
     this.journal = new Journal(() => store.workspaceRoot)
+    this.reminders = new Reminders(store, (r, late) => this.fireReminder(r, late))
+  }
+
+  private fireReminder(r: Reminder, late: boolean): void {
+    const lateNote = late ? `（原定 ${fmtWhen(r.at)}，电脑刚才在睡眠或玄枢未运行）` : ''
+    if (r.kind === 'task') {
+      this.onReminder?.(r, `开始执行定时任务：${r.text}`)
+      const prompt = `【定时任务${r.repeat !== 'none' ? ` · ${REPEAT_CN[r.repeat]}` : ''}】现在到了约定的时间${lateNote}，请执行：${r.text}\n（这是用户之前设好的定时任务，直接动手完成并汇报结果，不要反问。）`
+      void this.enqueueTurn(prompt, false, r.via, true)
+        .then((reply) => r.via && reply && this.onOriginNote?.(r.via, reply))
+        .catch((e) => console.warn('[reminder task]', e?.message ?? e))
+      return
+    }
+    const text = `⏰ ${r.text}${lateNote}`
+    this.note(`${text}${r.via ? `（已发到${CHANNEL_CN[r.via.channel]}）` : ''}`)
+    this.onReminder?.(r, r.text)
+    if (r.via) this.onOriginNote?.(r.via, text)
   }
 
   async refreshCoders(force = false): Promise<CoderInfo[]> {
@@ -211,7 +250,11 @@ export class Orchestrator {
           .map((x) => `${x.project}（${x.dates.length} 天，最近 ${x.dates[x.dates.length - 1]}）`)
           .join('、')}${mem.length > 15 ? ` 等 ${mem.length} 个` : ''}`
       : ''
-    if (!projects.length && !agents.length) return ['（目前看板上没有项目与子智能体）', memLine].filter(Boolean).join('\n')
+    const rems = this.reminders.list()
+    const remLines = rems.length
+      ? ['【定时提醒】', ...rems.slice(0, 30).map((r) => `   ⏰ ${fmtWhen(r.at)} ${REPEAT_CN[r.repeat]}${r.kind === 'task' ? ' 定时任务' : ' 提醒'} id=${r.id} — ${r.text.slice(0, 80)}${r.via ? `（${CHANNEL_CN[r.via.channel]}）` : ''}`)]
+      : []
+    if (!projects.length && !agents.length) return ['（目前看板上没有项目与子智能体）', ...remLines, memLine].filter(Boolean).join('\n')
     const lines: string[] = []
     const live = (id?: string): boolean => !!agents.find((a) => a.id === id && this.isLive(a))
     for (const p of projects) {
@@ -241,6 +284,7 @@ export class Orchestrator {
       if (ts.length && ts.every((t) => t.status === 'done') && !agents.some((a) => a.projectId === p.id && this.isLive(a))) attention.push(`「${p.name}」待办已全部完成，待收尾`)
     }
     if (attention.length) lines.push('【需要关注】', ...attention.map((x) => '   ! ' + x))
+    lines.push(...remLines)
     if (memLine) lines.push(memLine)
     return lines.join('\n')
   }
@@ -256,6 +300,7 @@ export class Orchestrator {
 - 用 continue_agent 让已结束的子智能体返工、补充或继续未完成的待办（会保留它之前的上下文）。
 - 用 get_agent_result 查看子智能体的成果，向用户转述要点。
 - 用 recall_memory 翻阅项目记忆：每个项目（含已删除的）都有按日期记录的工作日志，主对话被压缩的早期内容也存成了「对话记忆」。用户问「之前做过什么 / 上次那个项目怎样了 / 当时怎么定的」时，先查记忆再回答，不要凭印象编。
+- 用 set_reminder 设定时提醒或定时任务（到点会弹系统通知、语音播报，来自聊天软件的会发回那个聊天；task 类型到点由你自己执行），用 cancel_reminder 取消。用户要你「到时候提醒 / 每天定时做某事」时一定要真的设上；没设就不要说「到点我会提醒你」。
 - 用 list_dir / read_file / find_files 直接查看用户电脑上的文件夹和文本文件（只读）。用户问某个目录里有什么、某个文件写了什么、帮忙找个文件时，自己看完直接回答，不要为此建项目或派人；只有需要大范围分析代码、改文件、运行命令时才派编程智能体。
 
 【本机编程智能体】
@@ -272,7 +317,7 @@ ${this.coderSummary()}
 - 用户只是想看看、了解、检查某个目录或代码时，delegate_to_coder 用 mode=readonly，不许它改动用户的文件；要写代码、改文件、安装升级时才用 edit。
 - 用户明确要求删除项目时用 delete_project；要先确认对方说的是哪个项目。
 - 说话干练、自然、有温度，不卑不亢，像一位可靠的幕僚长。不要复述工具返回的 id。
-${via ? `- 当前这条消息来自${CHANNEL_CN[via.channel]}（${via.name}），你的回复会原样发回该聊天：用纯文本、短段落，不要表格和代码块以外的复杂 Markdown。用户不在电脑前，派出的子智能体完成后，结果会自动发回这个聊天。` : voice ? '- 当前是语音对话：用口语化的短句回答，不要使用 Markdown、列表符号、表情或链接，一般控制在三四句话以内。' : '- 当前是文字对话：可以适度使用 Markdown 让结构清晰，但保持简洁。'}
+${via ? `- 当前这条消息来自${CHANNEL_CN[via.channel]}（${via.name}），你的回复会原样发回该聊天：用纯文本、短段落，不要表格和代码块以外的复杂 Markdown。用户不在电脑前，派出的子智能体完成后，结果和交付文件会自动发回这个聊天。用户发来的图片、语音、文件、视频已经被识别成文字（【图片】【语音】【文件】【视频】段落），原文件存在工作区的「收件箱」里，需要时可以 read_file 或交给子智能体处理；要把本机文件发给用户就用 send_file。` : voice ? '- 当前是语音对话：用口语化的短句回答，不要使用 Markdown、列表符号、表情或链接，一般控制在三四句话以内。' : '- 当前是文字对话：可以适度使用 Markdown 让结构清晰，但保持简洁。'}
 - 用户也可能通过飞书、钉钉、企业微信或微信给你发消息，这些消息带有【来自…】前缀，与桌面对话共用同一个看板和上下文。
 
 【当前时间】${new Date().toLocaleString('zh-CN', { hour12: false })}
@@ -294,13 +339,13 @@ ${this.overview()}`
     return this.enqueueTurn(text, false, via)
   }
 
-  private enqueueTurn(text: string, voice: boolean, via?: ChatVia): Promise<string> {
-    const run = this.turnChain.then(() => this.runTurn(text, voice, via))
+  private enqueueTurn(text: string, voice: boolean, via?: ChatVia, scheduled = false): Promise<string> {
+    const run = this.turnChain.then(() => this.runTurn(text, voice, via, scheduled))
     this.turnChain = run.catch(() => undefined)
     return run
   }
 
-  private async runTurn(text: string, voice: boolean, via?: ChatVia): Promise<string> {
+  private async runTurn(text: string, voice: boolean, via?: ChatVia, scheduled = false): Promise<string> {
     this.mainAbort?.abort()
     const abort = new AbortController()
     this.mainAbort = abort
@@ -309,10 +354,11 @@ ${this.overview()}`
 
     const userMsg: ChatMessage = { id: uid(), role: 'user', content: text, createdAt: Date.now(), voice, via }
     this.store.mutate((d) => d.messages.push(userMsg))
-    if (via) this.emit({ type: 'user', message: userMsg })
+    // 渠道消息与定时任务不是在界面上输入的，需要推给界面显示
+    if (via || scheduled) this.emit({ type: 'user', message: userMsg })
 
     const id = uid()
-    this.emit({ type: 'start', id, external: !!via })
+    this.emit({ type: 'start', id, external: !!via || scheduled })
 
     // 上下文接近上限（默认 90%）时，先把早期对话压缩成摘要
     const sys = (): LLMMessage => ({ role: 'system', content: this.systemPrompt(voice, via) })
@@ -362,7 +408,12 @@ ${this.overview()}`
           let label: string
           try {
             const projName = this.projectNameFor(args)
-            ;[label, result] = this.runMainTool(call.function.name, args)
+            ;[label, result] =
+              call.function.name === 'send_file'
+                ? await this.sendFileTool(args)
+                : call.function.name === 'read_file' && isRichDoc(String(args.path ?? ''))
+                  ? await this.readDocTool(args)
+                  : this.runMainTool(call.function.name, args)
             this.journalTool(call.function.name, args, label, result, projName)
           } catch (e: any) {
             label = `${call.function.name} 失败`
@@ -608,6 +659,32 @@ ${this.overview()}`
     this.emit({ type: 'context', info: this.store.contextInfo() })
   }
 
+  /** read_file 遇到 PDF / Word：抽取文字再分段返回 */
+  private async readDocTool(a: Record<string, any>): Promise<[string, string]> {
+    const path = resolveUserPath(String(a.path ?? ''))
+    guard(path)
+    if (!existsSync(path)) throw new Error(`不存在：${path}`)
+    const { text, ocr } = await readDocument(this.s, path)
+    if (!text.trim()) return [`读取文件 · ${basename(path)}`, `${basename(path)} 里没有可提取的文字`]
+    const lines = text.split('\n')
+    const from = Math.max(1, Math.floor(Number(a.start_line) || 1))
+    const to = Math.min(lines.length, from + Math.max(1, Math.min(Number(a.max_lines) || 400, 1000)) - 1)
+    const tail = to < lines.length ? `\n…还有 ${lines.length - to} 行，可用 start_line=${to + 1} 继续读` : ''
+    return [`读取文件 · ${basename(path)}`, `${path}（${ocr ? '扫描件，文字由视觉模型识别' : '已提取文字'}，共 ${lines.length} 行）第 ${from}-${to} 行：\n${lines.slice(from - 1, to).join('\n').slice(0, 60000)}${tail}`]
+  }
+
+  private async sendFileTool(a: Record<string, any>): Promise<[string, string]> {
+    const via = this.turnVia
+    if (!via) throw new Error('当前是桌面对话，文件就在本机，告诉用户路径即可')
+    if (!this.onSendFile) throw new Error('消息网关未就绪')
+    const raw = String(a.path ?? '').trim()
+    const path = raw.startsWith('~') ? resolveUserPath(raw) : isAbsolute(raw) ? raw : join(this.store.workspaceRoot, raw)
+    // 不把密钥、凭据之类的文件发出去
+    guard(path)
+    await this.onSendFile(via, path)
+    return [`发送文件 · ${basename(path)}`, `已发送 ${basename(path)} 到${CHANNEL_CN[via.channel]}`]
+  }
+
   private runMainTool(name: string, a: Record<string, any>): [string, string] {
     const d = this.store.data
     const now = Date.now()
@@ -765,6 +842,20 @@ ${this.overview()}`
           recent: ag.log.slice(-6).map((l) => l.text)
         }
         return [`查看 ${ag.name} 的成果`, JSON.stringify(result)]
+      }
+      case 'set_reminder': {
+        const repeat = (['none', 'hourly', 'daily', 'weekdays', 'weekly', 'monthly'].includes(a.repeat) ? a.repeat : 'none') as ReminderRepeat
+        const kind = a.kind === 'task' ? 'task' : 'remind'
+        const text = String(a.text ?? '').trim()
+        if (!text) throw new Error('缺少提醒内容')
+        const r = this.reminders.add({ text, at: parseWhen(a.when, a.in_minutes === undefined ? undefined : Number(a.in_minutes)), repeat, kind, via: this.turnVia })
+        const when = `${fmtWhen(r.at)}${repeat !== 'none' ? `（${REPEAT_CN[repeat]}）` : ''}`
+        return [`${kind === 'task' ? '定时任务' : '设提醒'} · ${when}`, JSON.stringify({ ok: true, id: r.id, next: when, kind, to: r.via ? CHANNEL_CN[r.via.channel] : '桌面' })]
+      }
+      case 'cancel_reminder': {
+        const r = this.reminders.cancel(String(a.reminder_id))
+        if (!r) throw new Error('提醒不存在')
+        return [`取消提醒 · ${r.text.slice(0, 16)}`, 'ok']
       }
       case 'stop_agent': {
         const ag = d.agents.find((x) => x.id === a.agent_id)
@@ -1136,7 +1227,26 @@ ${agent.instructions}
     const files = names.length ? `，交付 ${names.slice(0, 6).map((f) => `《${f}》`).join('')}${names.length > 6 ? ` 等 ${names.length} 个文件` : ''}` : ''
     const tally = st && st.back ? `（完成 ${st.done} 项，${st.back} 项未完成已退回待办）` : ''
     this.note(`${agent.name}（${agent.role}）完成了工作${tally}${files}。${(agent.output ?? '').slice(0, 160)}`, agent.color)
-    if (agent.origin) this.onOriginNote?.(agent.origin, `${agent.name}完成了工作${tally}${files}。\n\n${(agent.output ?? '').slice(0, 1500)}`)
+    if (agent.origin) this.onOriginNote?.(agent.origin, `${agent.name}完成了工作${tally}${files}。\n\n${(agent.output ?? '').slice(0, 1500)}`, this.deliverables(agent))
+  }
+
+  /** 子智能体交付的文件里，值得直接发回聊天的（报告、表格、图片等；编程智能体不发说明类文本） */
+  private deliverables(agent: SubAgent): string[] {
+    const base = agent.engine ? agent.cwd : this.projectPath(agent.projectId)
+    const out: string[] = []
+    for (const f of agent.files) {
+      const p = isAbsolute(f) ? f : base ? join(base, f) : ''
+      if (!p || out.includes(p) || !isDeliverable(p)) continue
+      if (agent.engine && /\.(md|txt|html|csv)$/i.test(p)) continue
+      try {
+        if (!statSync(p).isFile()) continue
+      } catch {
+        continue
+      }
+      out.push(p)
+      if (out.length >= 4) break
+    }
+    return out
   }
 
   private note(content: string, color?: string): void {

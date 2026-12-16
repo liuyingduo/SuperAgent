@@ -6,6 +6,9 @@ directories:
 files:
   - out/**
   - package.json
+extraResources:
+  - from: resources/bin
+    to: bin
 mac:
   category: public.app-category.productivity
   target:
@@ -19,6 +22,8 @@ mac:
   entitlementsInherit: build/entitlements.mac.plist
   extendInfo:
     NSMicrophoneUsageDescription: 玄枢需要使用麦克风与你进行语音对话。
+    NSScreenCaptureUsageDescription: Sky 模式需要看屏幕，才能替你操作电脑。
+    NSAppleEventsUsageDescription: Sky 模式需要控制其它应用来完成你交代的操作。
 dmg:
   title: 玄枢
   background: null

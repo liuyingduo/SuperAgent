@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react'
 import { Check, ChevronDown, QrCode, ShieldCheck, X } from 'lucide-react'
-import type { ChannelConfig, ChannelId, GatewayState } from '../../../shared/types'
+import type { ChannelConfig, ChannelId, GatewayState, Settings } from '../../../shared/types'
 import { api } from '../api'
+import { Toggle } from './Settings'
 
 interface Def {
   id: ChannelId
@@ -41,7 +42,7 @@ const DEFS: Def[] = [
     ],
     steps: [
       '打开飞书开放平台 open.feishu.cn → 创建「企业自建应用」，在「添加应用能力」里添加「机器人」。',
-      '「权限管理」开通：im:message.p2p_msg:readonly（单聊消息）、im:message.group_at_msg:readonly（群里 @ 机器人的消息）、im:message:send_as_bot（发消息）。',
+      '「权限管理」开通：im:message.p2p_msg:readonly（单聊消息）、im:message.group_at_msg:readonly（群里 @ 机器人的消息）、im:message:send_as_bot（发消息）、im:resource（收发图片、语音和文件）。',
       '「凭证与基础信息」复制 App ID、App Secret 填到下面，点「保存并连接」。',
       '连接成功后，到「事件与回调 › 事件配置」选「使用长连接接收事件」，添加事件「接收消息 im.message.receive_v1」（须在本机已连接时保存）。',
       '「版本管理与发布」创建版本并发布。之后在飞书里搜索机器人即可对话，群里需要 @ 它。'
@@ -62,7 +63,7 @@ const DEFS: Def[] = [
       '打开钉钉开放平台 open-dev.dingtalk.com → 应用开发 → 创建「企业内部应用」。',
       '「添加应用能力」选「机器人」，消息接收模式选「Stream 模式」，填好名称后发布。',
       '「凭证与基础信息」复制 Client ID 和 Client Secret 填到下面，点「保存并连接」。',
-      '若希望子智能体完成后主动回报，在「权限管理」开通「企业内机器人发送消息」权限。',
+      '若希望子智能体完成后主动回报、发送图片和文件，在「权限管理」开通「企业内机器人发送消息」权限。语音、文件、视频只能在单聊里发给机器人；机器人发文件仅支持 PDF、Word、Excel、ZIP、RAR。',
       '在钉钉里搜索机器人即可单聊；拉进群后 @ 它对话。'
     ],
     docs: 'https://open.dingtalk.com/document/orgapp/robot-overview'
@@ -90,7 +91,7 @@ const DEFS: Def[] = [
 const empty = (): ChannelConfig => ({ enabled: false, policy: 'pairing', allow: [], creds: {} })
 const STATE_CN = { off: '未启用', connecting: '连接中', online: '在线', error: '异常' } as const
 
-export function ChannelsPanel() {
+export function ChannelsPanel({ s, setS }: { s: Settings; setS: (fn: (p: Settings) => Settings) => void }) {
   const [gw, setGw] = useState<GatewayState | null>(null)
   const [drafts, setDrafts] = useState<Partial<Record<ChannelId, ChannelConfig>>>({})
   const [open, setOpen] = useState<Partial<Record<ChannelId, boolean>>>({})
@@ -131,6 +132,18 @@ export function ChannelsPanel() {
         <ShieldCheck size={13} strokeWidth={1.6} />
         玄枢能读取本机文件、调度编程智能体，所以陌生人第一次发消息时只会收到配对码，需要你在这里批准后才能对话。
       </p>
+      <p className="coders-intro">
+        支持文字、语音、图片、文件和视频：图片会被看懂、语音转成文字、PDF / Word / 文本会读出内容（扫描件逐页识别）、视频会抽帧看画面并听写对白，原件存在工作区的「收件箱」里。玄枢也能把报告、表格、图片等文件直接发回聊天，子智能体的交付物完成后会自动发过去。
+      </p>
+      <Toggle
+        label="语音消息用语音回复"
+        hint="对方发语音时，除文字外再回一条语音（目前飞书支持；微信、钉钉、企业微信回文字）"
+        on={s.channelVoiceReply !== false}
+        set={(v) => {
+          setS((p) => ({ ...p, channelVoiceReply: v }))
+          void api.saveSettings({ channelVoiceReply: v })
+        }}
+      />
 
       {gw.pending.length > 0 && (
         <div className="pending">

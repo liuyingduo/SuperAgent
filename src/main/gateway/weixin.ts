@@ -3,8 +3,9 @@
  * 扫码绑定后，用户在微信里与「机器人」单聊；长轮询收消息，无需公网地址。
  * 协议文档：https://github.com/Tencent/openclaw-weixin/blob/main/docs/protocol.md
  */
-import { randomBytes, randomUUID } from 'crypto'
-import type { Adapter, AdapterHooks, Inbound } from './types'
+import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID } from 'crypto'
+import { readFileSync } from 'fs'
+import type { Adapter, AdapterHooks, Inbound, InboundMedia, OutFile } from './types'
 import { chunks, plainText } from './types'
 
 const API = 'https://ilinkai.weixin.qq.com'
@@ -49,6 +50,36 @@ async function postJson(base: string, path: string, body: Record<string, unknown
     clearTimeout(timer)
     signal?.removeEventListener('abort', onAbort)
   }
+}
+
+// ───────────────────────── 媒体（CDN + AES-128-ECB） ─────────────────────────
+const CDN = 'https://novac2c.cdn.weixin.qq.com/c2c'
+
+export function aesEcbEncrypt(buf: Buffer, key: Buffer): Buffer {
+  const c = createCipheriv('aes-128-ecb', key, null)
+  return Buffer.concat([c.update(buf), c.final()])
+}
+
+export function aesEcbDecrypt(buf: Buffer, key: Buffer): Buffer {
+  const d = createDecipheriv('aes-128-ecb', key, null)
+  return Buffer.concat([d.update(buf), d.final()])
+}
+
+/** media.aes_key 是 base64：解出来要么是 16 字节原始密钥，要么是 32 位十六进制字符串 */
+export function parseAesKey(b64: string): Buffer {
+  const raw = Buffer.from(b64, 'base64')
+  if (raw.length === 16) return raw
+  const hex = raw.toString('ascii')
+  if (/^[0-9a-fA-F]{32}$/.test(hex)) return Buffer.from(hex, 'hex')
+  throw new Error('无法识别的微信媒体密钥')
+}
+
+async function cdnDownload(media: any): Promise<Buffer> {
+  const url = media?.full_url || (media?.encrypt_query_param ? `${CDN}/download?encrypted_query_param=${encodeURIComponent(media.encrypt_query_param)}` : '')
+  if (!url) throw new Error('微信媒体缺少下载地址')
+  const r = await fetch(url)
+  if (!r.ok) throw new Error(`微信媒体下载失败（${r.status}）`)
+  return Buffer.from(await r.arrayBuffer())
 }
 
 // ───────────────────────── 扫码绑定 ─────────────────────────
@@ -181,22 +212,44 @@ export class WeixinAdapter implements Adapter {
     if (!from) return
     if (m.context_token) this.ctxTokens.set(from, m.context_token)
     const parts: string[] = []
+    const media: InboundMedia[] = []
     for (const it of m.item_list ?? []) {
       if (it.type === 1 && it.text_item?.text) parts.push(it.text_item.text)
-      else if (it.type === 3 && it.voice_item?.text) parts.push(it.voice_item.text)
-      else if (it.type === 2) parts.push('[图片]')
-      else if (it.type === 4) parts.push(`[文件 ${it.file_item?.file_name ?? ''}]`)
-      else if (it.type === 5) parts.push('[视频]')
+      else if (it.type === 2 && it.image_item) {
+        const img = it.image_item
+        media.push({
+          kind: 'image',
+          fetch: async () => {
+            const buf = await cdnDownload(img.media)
+            if (img.aeskey) return aesEcbDecrypt(buf, Buffer.from(img.aeskey, 'hex'))
+            if (img.media?.aes_key) return aesEcbDecrypt(buf, parseAesKey(img.media.aes_key))
+            return buf
+          }
+        })
+      } else if (it.type === 3) {
+        // 语音是 SILK 编码，微信已附带转写
+        const v = it.voice_item ?? {}
+        media.push({ kind: 'voice', transcript: v.text, name: '语音.silk' })
+      } else if (it.type === 4 || it.type === 5) {
+        const f = it.type === 4 ? it.file_item : it.video_item
+        const key = f?.media?.aes_key
+        media.push({
+          kind: it.type === 4 ? 'file' : 'video',
+          name: it.type === 4 ? f?.file_name : '视频.mp4',
+          fetch: key ? async () => aesEcbDecrypt(await cdnDownload(f.media), parseAesKey(key)) : undefined
+        })
+      }
     }
     const text = parts.join('\n').trim()
-    if (!text) return
+    if (!text && !media.length) return
     hooks.onMessage({
       msgId: `${from}:${m.message_id ?? m.seq ?? Date.now()}`,
       chatId: from,
       senderId: from,
       senderName: from === this.creds?.userId ? '我（微信）' : `微信用户 ${from.slice(-6)}`,
       isGroup: false,
-      text
+      text,
+      media
     })
   }
 
@@ -234,26 +287,74 @@ export class WeixinAdapter implements Adapter {
   }
 
   async send(chatId: string, text: string): Promise<void> {
+    for (const part of chunks(plainText(text), 1800)) await this.sendItem(chatId, { type: 1, text_item: { text: part } })
+  }
+
+  private async sendItem(chatId: string, item: Record<string, unknown>): Promise<void> {
     const c = this.creds
     if (!c) throw new Error('微信未连接')
-    for (const part of chunks(plainText(text), 1800)) {
-      const j = await postJson(
-        c.baseUrl,
-        '/ilink/bot/sendmessage',
-        {
-          msg: {
-            from_user_id: '',
-            to_user_id: chatId,
-            client_id: randomUUID(),
-            message_type: 2,
-            message_state: 2,
-            context_token: this.ctxTokens.get(chatId),
-            item_list: [{ type: 1, text_item: { text: part } }]
-          }
-        },
-        c.token
-      )
-      if (j.ret) throw new Error(`微信发送失败：${j.ret} ${j.errmsg ?? ''}`)
+    const j = await postJson(
+      c.baseUrl,
+      '/ilink/bot/sendmessage',
+      {
+        msg: {
+          from_user_id: '',
+          to_user_id: chatId,
+          client_id: randomUUID(),
+          message_type: 2,
+          message_state: 2,
+          context_token: this.ctxTokens.get(chatId),
+          item_list: [item]
+        }
+      },
+      c.token
+    )
+    if (j.ret) throw new Error(`微信发送失败：${j.ret} ${j.errmsg ?? ''}`)
+  }
+
+  /** 图片 / 视频 / 文件：本地 AES 加密 → 上传 CDN → 发消息。微信机器人不支持发语音 */
+  async sendFile(chatId: string, f: OutFile): Promise<void> {
+    const c = this.creds
+    if (!c) throw new Error('微信未连接')
+    const plain = readFileSync(f.path)
+    const key = randomBytes(16)
+    const filekey = randomBytes(16).toString('hex')
+    const cipher = aesEcbEncrypt(plain, key)
+    const kind = f.kind === 'image' ? 'image' : f.kind === 'video' ? 'video' : 'file'
+    const up = await postJson(
+      c.baseUrl,
+      '/ilink/bot/getuploadurl',
+      {
+        filekey,
+        media_type: kind === 'image' ? 1 : kind === 'video' ? 2 : 3,
+        to_user_id: chatId,
+        rawsize: plain.length,
+        rawfilemd5: createHash('md5').update(plain).digest('hex'),
+        filesize: cipher.length,
+        no_need_thumb: true,
+        aeskey: key.toString('hex')
+      },
+      c.token
+    )
+    const url = up.upload_full_url?.trim() || (up.upload_param ? `${CDN}/upload?encrypted_query_param=${encodeURIComponent(up.upload_param)}&filekey=${encodeURIComponent(filekey)}` : '')
+    if (!url) throw new Error(`微信获取上传地址失败：${up.ret ?? ''} ${up.errmsg ?? ''}`)
+    let param = ''
+    let lastErr: unknown
+    for (let i = 0; i < 3 && !param; i++) {
+      try {
+        const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: new Uint8Array(cipher) })
+        if (r.status >= 400 && r.status < 500) throw Object.assign(new Error(`微信 CDN 上传失败（${r.status}）：${r.headers.get('x-error-message') ?? ''}`), { fatal: true })
+        param = (r.status === 200 && r.headers.get('x-encrypted-param')) || ''
+        if (!param) lastErr = new Error(`微信 CDN 上传失败（${r.status}）`)
+      } catch (e: any) {
+        if (e?.fatal) throw e
+        lastErr = e
+      }
     }
+    if (!param) throw lastErr instanceof Error ? lastErr : new Error('微信 CDN 上传失败')
+    const media = { encrypt_query_param: param, aes_key: Buffer.from(key.toString('hex')).toString('base64'), encrypt_type: 1 }
+    if (kind === 'image') await this.sendItem(chatId, { type: 2, image_item: { media, mid_size: cipher.length } })
+    else if (kind === 'video') await this.sendItem(chatId, { type: 5, video_item: { media, video_size: cipher.length } })
+    else await this.sendItem(chatId, { type: 4, file_item: { media, file_name: f.name, len: String(plain.length) } })
   }
 }

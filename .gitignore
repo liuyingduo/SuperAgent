@@ -9,3 +9,4 @@ dist/
 *.key
 xuanshu.json
 .claude/settings.local.json
+resources/bin/

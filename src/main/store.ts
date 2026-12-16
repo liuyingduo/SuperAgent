@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from '
 import { join } from 'path'
 import { randomUUID } from 'crypto'
 import { contextWindow } from './context'
-import type { AppState, BoardState, ChatMessage, ContextInfo, Project, Settings, SubAgent, Task } from '../shared/types'
+import type { AppState, BoardState, ChatMessage, ContextInfo, Project, Reminder, Settings, SubAgent, Task } from '../shared/types'
 
 export const DEFAULT_SETTINGS: Settings = {
   userName: '',
@@ -26,11 +26,17 @@ export const DEFAULT_SETTINGS: Settings = {
   autoSpeak: true,
   voiceFast: true,
   channels: {},
+  channelVoiceReply: true,
+  reminderSpeak: true,
   contextWindow: 0,
   compactAt: 0.9,
   coders: {},
   defaultCoder: 'auto',
-  coderAutonomy: true
+  coderAutonomy: true,
+  skyModel: 'auto',
+  skyVoice: '',
+  skyDelay: 3,
+  skyVisionModel: 'qwen3.8-flash'
 }
 
 interface Data {
@@ -39,6 +45,7 @@ interface Data {
   tasks: Task[]
   agents: SubAgent[]
   messages: ChatMessage[]
+  reminders: Reminder[]
   /** 普通子智能体的对话记录（用于继续工作），不随看板广播 */
   agentHistory: Record<string, any[]>
   /** 主对话的早期摘要：createdAt ≤ upTo 的消息已被压缩进 summary */
@@ -77,7 +84,7 @@ export class Store extends EventEmitter {
   }
 
   private load(): Data {
-    const empty: Data = { settings: { ...DEFAULT_SETTINGS }, projects: [], tasks: [], agents: [], messages: [], agentHistory: {}, memory: emptyMemory() }
+    const empty: Data = { settings: { ...DEFAULT_SETTINGS }, projects: [], tasks: [], agents: [], messages: [], reminders: [], agentHistory: {}, memory: emptyMemory() }
     try {
       if (!existsSync(this.file)) return empty
       const raw = JSON.parse(readFileSync(this.file, 'utf8')) as Partial<Data>
@@ -87,6 +94,7 @@ export class Store extends EventEmitter {
         tasks: raw.tasks ?? [],
         agents: raw.agents ?? [],
         messages: raw.messages ?? [],
+        reminders: raw.reminders ?? [],
         agentHistory: raw.agentHistory ?? {},
         memory: { ...emptyMemory(), ...(raw.memory ?? {}) }
       }
@@ -123,6 +131,7 @@ export class Store extends EventEmitter {
       projects: this.data.projects,
       tasks: this.data.tasks,
       agents: this.data.agents,
+      reminders: this.data.reminders,
       messages: this.data.messages,
       workspaceRoot: this.workspaceRoot,
       context: this.contextInfo()
@@ -135,7 +144,7 @@ export class Store extends EventEmitter {
   }
 
   board(): BoardState {
-    return { projects: this.data.projects, tasks: this.data.tasks, agents: this.data.agents }
+    return { projects: this.data.projects, tasks: this.data.tasks, agents: this.data.agents, reminders: this.data.reminders }
   }
 
   /** 修改数据：自动持久化，并以节流方式广播看板变化 */

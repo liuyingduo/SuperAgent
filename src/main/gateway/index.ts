@@ -5,7 +5,12 @@
  * - 渠道里派出的子智能体完成后，结果自动回报到该聊天。
  */
 import { EventEmitter } from 'events'
+import { unlinkSync, writeFileSync } from 'fs'
+import { tmpdir } from 'os'
+import { join } from 'path'
 import QRCode from 'qrcode'
+import { ttsOpus } from '../voice'
+import { MediaPipeline, outFile } from './media'
 import type { Store } from '../store'
 import type { Orchestrator } from '../orchestrator'
 import type { ChannelConfig, ChannelId, ChannelStatus, ChatVia, GatewayState, PendingContact } from '../../shared/types'
@@ -46,13 +51,19 @@ export class Gateway extends EventEmitter {
   private login: GatewayState['weixinLogin']
   private loginAbort: AbortController | null = null
   private pinWaiter: ((v: string) => void) | null = null
+  private media: MediaPipeline
 
   constructor(
     private store: Store,
     private orch: Orchestrator
   ) {
     super()
-    orch.onOriginNote = (via, text) => void this.notify(via, text)
+    this.media = new MediaPipeline(
+      () => store.data.settings,
+      () => store.workspaceRoot
+    )
+    orch.onOriginNote = (via, text, files) => void this.notify(via, text, files)
+    orch.onSendFile = (via, path) => this.sendFile(via, path)
   }
 
   private cfg(id: ChannelId): ChannelConfig {
@@ -160,7 +171,8 @@ export class Gateway extends EventEmitter {
     if (!allowed) {
       let p = this.pending.find((x) => x.channel === id && x.senderId === m.senderId)
       if (!p) {
-        p = { channel: id, senderId: m.senderId, chatId: m.chatId, name: m.senderName, code: code(), text: m.text.slice(0, 120), at: now }
+        const label = m.media?.map((x) => ({ image: '[图片]', voice: '[语音]', file: `[文件 ${x.name ?? ''}]`, video: '[视频]' })[x.kind]).join(' ') ?? ''
+        p = { channel: id, senderId: m.senderId, chatId: m.chatId, name: m.senderName, code: code(), text: (m.text || label).slice(0, 120), at: now }
         this.pending.push(p)
         this.broadcast()
       }
@@ -178,8 +190,16 @@ export class Gateway extends EventEmitter {
       /* 忽略 */
     }
     let reply: string
+    let voice = false
     try {
-      reply = await this.orch.handleExternal(m.text, via)
+      let text = m.text
+      if (m.media?.length) {
+        // 图片看图、语音转文字、文件抽取文字，都存进收件箱
+        const prep = await this.media.prepare(m)
+        text = prep.text
+        voice = prep.voice && !m.text.trim()
+      }
+      reply = text ? await this.orch.handleExternal(text, via) : '收到了，但没能读到内容，可以再发一次吗？'
     } catch (e: any) {
       reply = `抱歉，处理时出错了：${e?.message ?? e}`
     } finally {
@@ -191,17 +211,56 @@ export class Gateway extends EventEmitter {
       console.warn(`[gateway:${id}] 回复失败`, e?.message ?? e)
       this.setStatus(id, { state: 'error', detail: `回复失败：${e?.message ?? e}` })
     }
+    // 对方发语音，就再附一条语音回复（目前飞书支持）
+    if (voice && reply && adapter.voiceReply && adapter.sendFile && this.store.data.settings.channelVoiceReply !== false) await this.voiceReply(adapter, m, reply)
+  }
+
+  private async voiceReply(adapter: Adapter, m: Inbound, reply: string): Promise<void> {
+    const text = plainSpeech(reply)
+    if (!text || text.length > 600) return
+    const path = join(tmpdir(), `xs-reply-${Date.now()}.opus`)
+    try {
+      const { audio, durationMs } = await ttsOpus(this.store.data.settings, text)
+      writeFileSync(path, audio)
+      await adapter.sendFile!(m.chatId, { path, kind: 'voice', name: '语音回复.opus', size: audio.length, durationMs }, m)
+    } catch (e: any) {
+      console.warn(`[gateway:${adapter.id}] 语音回复失败`, e?.message ?? e)
+    } finally {
+      try {
+        unlinkSync(path)
+      } catch {
+        /* 忽略 */
+      }
+    }
+  }
+
+  /** 把本机文件发到某个聊天（主对话的 send_file、子智能体的交付物） */
+  async sendFile(via: ChatVia, path: string): Promise<void> {
+    const a = this.adapters.get(via.channel)
+    if (!a) throw new Error('该渠道当前未连接')
+    if (!a.sendFile) throw new Error('该渠道暂不支持发送文件')
+    await a.sendFile(via.chat, outFile(path))
   }
 
   /** 子智能体完成后，回报给发起它的聊天 */
-  private async notify(via: ChatVia, text: string): Promise<void> {
+  private async notify(via: ChatVia, text: string, files: string[] = []): Promise<void> {
     const a = this.adapters.get(via.channel)
     if (!a) return
     try {
       await a.send(via.chat, text)
     } catch (e: any) {
       console.warn(`[gateway:${via.channel}] 回报失败`, e?.message ?? e)
+      return
     }
+    const failed: string[] = []
+    for (const f of files) {
+      try {
+        await this.sendFile(via, f)
+      } catch (e: any) {
+        failed.push(`《${f.split('/').pop()}》：${e?.message ?? e}`)
+      }
+    }
+    if (failed.length) await a.send(via.chat, `有文件没能发过来，可以在电脑上查看：\n${failed.join('\n')}`).catch(() => undefined)
   }
 
   // ───────────────────────── 联系人 ─────────────────────────
@@ -279,4 +338,16 @@ export class Gateway extends EventEmitter {
     })
     await this.restart('weixin')
   }
+}
+
+/** 语音播报用：去掉 Markdown 记号与链接 */
+function plainSpeech(md: string): string {
+  return md
+    .replace(/```[\s\S]*?```/g, '')
+    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/https?:\/\/\S+/g, '')
+    .replace(/^\s*(#+|[-*+]|\d+\.|>)\s*/gm, '')
+    .replace(/[*_`|~]/g, '')
+    .replace(/\n{2,}/g, '\n')
+    .trim()
 }

@@ -1,18 +1,22 @@
-import { app, BrowserWindow, ipcMain, nativeTheme, session, shell, systemPreferences } from 'electron'
+import { app, BrowserWindow, globalShortcut, ipcMain, nativeTheme, Notification, session, shell, systemPreferences } from 'electron'
 import { existsSync, mkdirSync } from 'fs'
 import { isAbsolute, join } from 'path'
 import { Store } from './store'
 import { Orchestrator } from './orchestrator'
 import { chatStream, testChat } from './llm'
-import { asr, tts, ttsStream, testDashscope } from './voice'
+import { asr, tts, ttsOpus, ttsStream, testDashscope } from './voice'
+import { aesEcbDecrypt, aesEcbEncrypt, parseAesKey } from './gateway/weixin'
+import { plainText } from './gateway/types'
 import { installCoder, openAuthTerminal, testCoder } from './coders'
 import { Gateway } from './gateway'
+import { Sky } from './sky'
 import type { ChannelConfig, ChannelId, ChatEvent, CoderId, ProjectStatus, Settings, TaskStatus } from '../shared/types'
 
 let win: BrowserWindow | null = null
 let store: Store
 let orch: Orchestrator
 let gateway: Gateway | null = null
+let sky: Sky | null = null
 
 const send = (channel: string, payload: unknown): void => {
   if (win && !win.isDestroyed()) win.webContents.send(channel, payload)
@@ -222,12 +226,56 @@ app.whenReady().then(() => {
   ipcMain.handle('gateway:wx-logout', () => gw.weixinLogout())
   void gw.startAll()
 
+  // ── 定时提醒 ──
+  orch.onReminder = (r, text) => {
+    if (Notification.isSupported()) {
+      const n = new Notification({ title: r.kind === 'task' ? '玄枢 · 定时任务' : '玄枢 · 提醒', body: text, silent: false })
+      n.on('click', () => {
+        if (!win || win.isDestroyed()) createWindow()
+        else win.show()
+      })
+      n.show()
+    }
+    // 只有提醒才播报；定时任务的结果在对话里看
+    if (r.kind === 'remind') send('reminder', text)
+  }
+  ipcMain.handle('reminder:cancel', (_e, id: string) => void orch.reminders.cancel(id))
+  orch.reminders.start()
+
   ipcMain.handle('coders:ccswitch', async () => {
     const app1 = '/Applications/CC Switch.app'
     if (!existsSync(app1)) return false
     await shell.openPath(app1)
     return true
   })
+
+  // ── Sky 模式：用嘴操控电脑 ──
+  sky = new Sky(store, orch, {
+    showMain: () => {
+      if (!win || win.isDestroyed()) createWindow()
+      else win.show()
+    },
+    hideMain: () => win?.hide(),
+    active: (on) => send('sky:active', on),
+    chat: (e) => send('chat', e)
+  })
+  ipcMain.handle('sky:perms', () => ({
+    accessibility: systemPreferences.isTrustedAccessibilityClient(false),
+    screen: systemPreferences.getMediaAccessStatus('screen') === 'granted',
+    microphone: systemPreferences.getMediaAccessStatus('microphone') === 'granted'
+  }))
+  ipcMain.handle('sky:open-perm', async (_e, kind: string) => {
+    if (kind === 'microphone') {
+      if (await systemPreferences.askForMediaAccess('microphone')) return
+    }
+    if (kind === 'accessibility') systemPreferences.isTrustedAccessibilityClient(true)
+    const pane = { accessibility: 'Privacy_Accessibility', screen: 'Privacy_ScreenCapture', microphone: 'Privacy_Microphone' }[kind]
+    if (pane) await shell.openExternal(`x-apple.systempreferences:com.apple.preference.security?${pane}`)
+  })
+  ipcMain.handle('sky:start', () => sky!.start())
+  ipcMain.handle('sky:stop', () => sky!.stop())
+  // 全局快捷键 ⌃⌥空格：随时进入 / 退出 Sky
+  globalShortcut.register('Control+Alt+Space', () => sky?.toggle())
 
   createWindow()
   app.on('activate', () => {
@@ -236,6 +284,9 @@ app.whenReady().then(() => {
 })
 
 app.on('before-quit', () => {
+  orch?.reminders.stop()
+  void sky?.stop()
+  globalShortcut.unregisterAll()
   store?.flush()
   void gateway?.stopAll()
 })
@@ -338,6 +389,228 @@ async function runSelftest(prompt: string): Promise<void> {
     log('agents:', store.data.agents.map((a) => `${a.name} ${a.status} readonly=${!!a.readonly} origin=${a.origin?.channel}`).join(' | '))
     log('main msgs via:', store.data.messages.filter((m) => m.via).length)
     require('fs').rmSync('/tmp/xs-gw', { recursive: true, force: true })
+    return app.quit()
+  }
+  if (prompt === 'media') {
+    const fs = require('fs')
+    const wait = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))
+    const T0 = Date.now()
+    const tlog = (...a: unknown[]): void => log(`+${((Date.now() - T0) / 1000).toFixed(1)}s`, ...a)
+    const dir = '/tmp/xs-media'
+    fs.rmSync(dir, { recursive: true, force: true })
+    mkdirSync(dir, { recursive: true })
+    // 素材：截图（含文字）、PDF、Word、语音（无平台转写）
+    const page = new BrowserWindow({ show: false, width: 640, height: 360, webPreferences: { offscreen: true } })
+    await page.loadURL(
+      'data:text/html;charset=utf-8,' +
+        encodeURIComponent('<body style="font:28px PingFang SC;padding:30px;background:#fff"><h2>报销单</h2><p>项目：出租车</p><p>金额：¥128.50</p><p>日期：2026-12-15</p></body>')
+    )
+    await wait(500)
+    const png = (await page.webContents.capturePage()).toPNG()
+    const pdf = await page.webContents.printToPDF({})
+    page.destroy()
+    tlog(`assets png=${png.length} pdf=${pdf.length}`)
+    fs.writeFileSync(`${dir}/doc.html`, '<meta charset="utf-8"><h1>周会纪要</h1><p>决定：下周三前上线 2.0 版本，负责人小王。</p>')
+    await new Promise((r) => require('child_process').execFile('/usr/bin/textutil', ['-convert', 'docx', `${dir}/doc.html`, '-output', `${dir}/周会.docx`], r))
+    const ogg = (await ttsOpus(store.data.settings, '帮我记一下，明天上午十点给张总回电话')).audio
+    tlog(`voice ogg=${ogg.length}`)
+    // 微信媒体加解密
+    const wx = { aesEcbDecrypt, aesEcbEncrypt, parseAesKey }
+    const key = require('crypto').randomBytes(16)
+    const plain = Buffer.from('玄枢 media round trip '.repeat(7))
+    const enc = wx.aesEcbEncrypt(plain, key)
+    const ok1 = wx.aesEcbDecrypt(enc, wx.parseAesKey(key.toString('base64'))).equals(plain)
+    const ok2 = wx.aesEcbDecrypt(enc, wx.parseAesKey(Buffer.from(key.toString('hex')).toString('base64'))).equals(plain)
+    tlog(`weixin aes: cipher=${enc.length} expect=${Math.ceil((plain.length + 1) / 16) * 16} raw-key=${ok1} hex-key=${ok2}`)
+    tlog('plainText:', JSON.stringify(plainText('## 结论\n| 项 | 值 |\n|---|---|\n| 金额 | 128.5 |\n- [x] 已报销\n**完成**')))
+
+    const gw = new Gateway(store, orch)
+    const sent: string[] = []
+    const files: string[] = []
+    const fake: any = {
+      id: 'feishu',
+      voiceReply: true,
+      start: async () => undefined,
+      stop: async () => undefined,
+      reply: async (_m: unknown, t: string) => void sent.push('reply: ' + t.replace(/\s+/g, ' ').slice(0, 220)),
+      send: async (chat: string, t: string) => void sent.push(`send(${chat}): ` + t.replace(/\s+/g, ' ').slice(0, 200)),
+      sendFile: async (_c: string, f: any) => {
+        files.push(`${f.kind} ${f.name} ${f.size ?? ''}B${f.durationMs ? ` ${f.durationMs}ms` : ''}`)
+        sent.push(`file: ${f.kind} ${f.name}`)
+      }
+    }
+    ;(gw as any).adapters.set('feishu', fake)
+    store.mutate((d) => (d.settings.channels = { feishu: { enabled: true, policy: 'open', allow: [], creds: {} } }))
+    const msg = (id: string, text: string, media: any[]): any => ({ msgId: id, chatId: 'oc_t', senderId: 'ou_t', senderName: '测试者', isGroup: false, text, media })
+    const prep = (gw as any).media
+    const origPrep = prep.prepare.bind(prep)
+    prep.prepare = async (m: any) => {
+      const r = await origPrep(m)
+      tlog(`   prepared voice=${r.voice}: ${r.text.replace(/\s+/g, ' ').slice(0, 260)}`)
+      return r
+    }
+    const step = async (name: string, m: any): Promise<void> => {
+      const t = Date.now()
+      const n = sent.length
+      await (gw as any).inbound('feishu', m)
+      tlog(`${name} (${((Date.now() - t) / 1000).toFixed(1)}s)`)
+      for (const l of sent.slice(n)) tlog('   ', l)
+    }
+    await step('image', msg('i1', '这张单子多少钱？', [{ kind: 'image', fetch: async () => png }]))
+    await step('pdf', msg('p1', '', [{ kind: 'file', name: '报销单.pdf', fetch: async () => pdf }]))
+    await step('docx', msg('d1', '这份纪要定了什么？', [{ kind: 'file', name: '周会.docx', fetch: async () => fs.readFileSync(`${dir}/周会.docx`) }]))
+    await step('voice', msg('v1', '', [{ kind: 'voice', fetch: async () => ogg }]))
+    await step('send_file', msg('s1', '把刚才那张报销单的 PDF 发给我', []))
+    await step('deliver', msg('a1', '派一位子智能体写一份三行的《电话提醒》文档（write_file 存成 md），写完就行，不用问我', []))
+    for (let i = 0; i < 60 && store.data.agents.some((a) => a.status === 'working' || a.status === 'thinking'); i++) await wait(3000)
+    await wait(1500)
+    tlog('all sent:')
+    for (const l of sent) tlog('   ', l)
+    tlog('files:', JSON.stringify(files))
+    const inbox = join(store.workspaceRoot, '收件箱')
+    const walk = (d: string): string[] => fs.readdirSync(d, { withFileTypes: true }).flatMap((e: any) => (e.isDirectory() ? walk(join(d, e.name)) : [join(d, e.name).slice(inbox.length)]))
+    tlog('inbox:', existsSync(inbox) ? walk(inbox).join(' , ') : 'none')
+    tlog('main tools:', store.data.messages.filter((m) => m.via).map((m) => (m.tools ?? []).join('/')).filter(Boolean).join(' | '))
+    fs.rmSync(dir, { recursive: true, force: true })
+    return app.quit()
+  }
+  if (prompt === 'media2') {
+    const fs = require('fs')
+    const cp = require('child_process')
+    const exec = (cmd: string, args: string[]): Promise<void> => new Promise((res, rej) => cp.execFile(cmd, args, (e: any) => (e ? rej(e) : res())))
+    const wait = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))
+    const T0 = Date.now()
+    const tlog = (...a: unknown[]): void => log(`+${((Date.now() - T0) / 1000).toFixed(1)}s`, ...a)
+    const dir = '/tmp/xs-media2'
+    fs.rmSync(dir, { recursive: true, force: true })
+    mkdirSync(dir, { recursive: true })
+    // 素材：两张「幻灯片」→ 扫描版 PDF（纯图片）与带配音的视频
+    const page = new BrowserWindow({ show: false, width: 800, height: 450, webPreferences: { offscreen: true } })
+    const slide = async (html: string, out: string): Promise<void> => {
+      await page.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(`<meta charset="utf-8"><body style="margin:0;font:34px PingFang SC;padding:50px;background:#fff;color:#111">${html}</body>`))
+      await wait(400)
+      fs.writeFileSync(out, (await page.webContents.capturePage()).toPNG())
+    }
+    await slide('<h1>季度复盘</h1><p>营收：420 万元，同比增长 18%</p>', `${dir}/s1.png`)
+    await slide('<h1>下季度目标</h1><p>新增客户 60 家，上线会员体系</p>', `${dir}/s2.png`)
+    page.destroy()
+    await exec('/usr/bin/sips', ['-s', 'format', 'pdf', `${dir}/s1.png`, '--out', `${dir}/scan.pdf`])
+    fs.writeFileSync(`${dir}/voice.ogg`, (await ttsOpus(store.data.settings, '大家好，这是季度复盘。营收四百二十万，下季度目标是新增六十家客户。')).audio)
+    await exec('/opt/homebrew/bin/ffmpeg', ['-y', '-loglevel', 'error', '-loop', '1', '-t', '4', '-i', `${dir}/s1.png`, '-loop', '1', '-t', '4', '-i', `${dir}/s2.png`, '-i', `${dir}/voice.ogg`, '-filter_complex', '[0:v][1:v]concat=n=2:v=1[v]', '-map', '[v]', '-map', '2:a', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-shortest', `${dir}/demo.mp4`])
+    tlog(`assets pdf=${fs.statSync(`${dir}/scan.pdf`).size} mp4=${fs.statSync(`${dir}/demo.mp4`).size}`)
+
+    const gw = new Gateway(store, orch)
+    const sent: string[] = []
+    const fake: any = {
+      id: 'feishu',
+      start: async () => undefined,
+      stop: async () => undefined,
+      reply: async (_m: unknown, t: string) => void sent.push('reply: ' + t.replace(/\s+/g, ' ').slice(0, 260)),
+      send: async (chat: string, t: string) => void sent.push(`send(${chat}): ` + t.replace(/\s+/g, ' ').slice(0, 260)),
+      sendFile: async (_c: string, f: any) => void sent.push(`file: ${f.kind} ${f.name}`)
+    }
+    ;(gw as any).adapters.set('feishu', fake)
+    store.mutate((d) => (d.settings.channels = { feishu: { enabled: true, policy: 'open', allow: [], creds: {} } }))
+    const prep = (gw as any).media
+    const origPrep = prep.prepare.bind(prep)
+    prep.prepare = async (m: any) => {
+      const r = await origPrep(m)
+      tlog(`   prepared: ${r.text.replace(/\s+/g, ' ').slice(0, 420)}`)
+      return r
+    }
+    const msg = (id: string, text: string, media: any[] = []): any => ({ msgId: id, chatId: 'oc_t', senderId: 'ou_t', senderName: '测试者', isGroup: false, text, media })
+    const step = async (name: string, m: any): Promise<void> => {
+      const t = Date.now()
+      const n = sent.length
+      await (gw as any).inbound('feishu', m)
+      tlog(`${name} (${((Date.now() - t) / 1000).toFixed(1)}s)`)
+      for (const l of sent.slice(n)) tlog('   ', l)
+    }
+    await step('scan', msg('p1', '', [{ kind: 'file', name: '复盘扫描件.pdf', fetch: async () => fs.readFileSync(`${dir}/scan.pdf`) }]))
+    await step('video', msg('v1', '这个视频讲了啥', [{ kind: 'video', fetch: async () => fs.readFileSync(`${dir}/demo.mp4`) }]))
+    // 定时提醒
+    await step('remind', msg('r1', '3 分钟后提醒我喝水', []))
+    await step('task', msg('r2', '每个工作日早上 9 点，帮我看一下看板上各项目的进度，给我发一份简报', []))
+    tlog('reminders:', JSON.stringify(orch.reminders.list().map((r) => [r.kind, r.repeat, new Date(r.at).toLocaleString('zh-CN', { hour12: false }), r.text, r.via?.channel])))
+    const fired: string[] = []
+    orch.onReminder = (r, text) => void fired.push(`${r.kind}: ${text}`)
+    // 把两条都拨到现在，手动走一次调度
+    const n0 = sent.length
+    store.mutate((d) => d.reminders.forEach((r) => (r.at = Date.now() - 1000)))
+    orch.reminders.tick()
+    for (let i = 0; i < 40 && sent.length < n0 + 2; i++) await wait(1000)
+    await wait(1500)
+    tlog('fired:', JSON.stringify(fired))
+    for (const l of sent.slice(n0)) tlog('   ', l)
+    tlog('after fire:', JSON.stringify(orch.reminders.list().map((r) => [r.kind, r.repeat, new Date(r.at).toLocaleString('zh-CN', { hour12: false })])))
+    await step('cancel', msg('r3', '把那个工作日简报的定时任务取消吧', []))
+    tlog('left:', orch.reminders.list().length)
+    // 桌面：迟到的一次性提醒
+    const late = orch.reminders.add({ text: '桌面测试提醒', at: Date.now() + 60_000, repeat: 'none', kind: 'remind' })
+    store.mutate(() => (late.at = Date.now() - 20 * 60_000))
+    orch.reminders.tick()
+    tlog('desktop note:', store.data.messages.filter((m) => m.role === 'note').slice(-1)[0]?.content)
+    tlog('main tools:', store.data.messages.filter((m) => m.tools?.length).map((m) => m.tools!.join('/')).join(' | '))
+    fs.rmSync(dir, { recursive: true, force: true })
+    return app.quit()
+  }
+  if (prompt === 'sky') {
+    const wait = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))
+    // 端到端：用语音合成说一句指令，当作麦克风输入喂给 Sky，观察实时模型的工具调用
+    const s1 = new Sky(store, orch, { showMain: () => undefined, hideMain: () => undefined, active: () => undefined, chat: () => undefined })
+    const sk = s1 as any
+    const T0 = Date.now()
+    const log = (...a: unknown[]): void => console.log('[selftest]', `+${((Date.now() - T0) / 1000).toFixed(2)}s`, ...a)
+    const onEvent = sk.onEvent.bind(sk)
+    sk.onEvent = (e: any) => {
+      if (!/audio\.delta|transcript\.delta|arguments\.delta|content_part|output_item/.test(e.type)) {
+        const extra = e.type === 'error' ? JSON.stringify(e.error) : e.type.includes('transcription.completed') ? e.transcript : e.type === 'response.function_call_arguments.done' ? `${e.name} ${e.arguments}` : e.type === 'response.done' ? e.response?.status : e.type === 'session.updated' ? `tools=${e.session?.tools?.length} td=${JSON.stringify(e.session?.turn_detection)} voice=${e.session?.voice}` : ''
+        log('ev', e.type, String(extra ?? '').slice(0, 300))
+      }
+      onEvent(e)
+    }
+    const runTool = sk.runTool.bind(sk)
+    sk.runTool = async (n: string, a: any, seq: number) => {
+      const t0 = Date.now()
+      const out = await runTool(n, a, seq).catch((e: any) => `ERR ${e?.message}`)
+      log(`tool ${n} ${JSON.stringify(a)} → (${Date.now() - t0}ms) ${String(out).slice(0, 400).replace(/\n/g, ' ⏎ ')}`)
+      return out
+    }
+    log('start', JSON.stringify(await s1.start({ skipTrust: true })), 'model', sk.model)
+    for (let i = 0; i < 60 && !sk.ready; i++) await wait(250)
+    log('ready', sk.ready, 'overlay bounds', JSON.stringify(sk.overlay?.getBounds()), 'screen', JSON.stringify(await sk.screenGeometry()))
+    const say = async (text: string): Promise<void> => {
+      const chunks: Buffer[] = []
+      await ttsStream(store.data.settings, text, (b: Uint8Array) => chunks.push(Buffer.from(b)))
+      const pcm24 = Buffer.concat(chunks)
+      const n = Math.floor(pcm24.length / 2)
+      const out = Buffer.alloc(Math.floor((n * 2) / 3) * 2)
+      for (let i = 0; i < out.length / 2; i++) out.writeInt16LE(pcm24.readInt16LE(Math.min(n - 1, Math.floor(i * 1.5)) * 2), i * 2)
+      const silence = Buffer.alloc(3200)
+      for (let k = 0; k < 5; k++) { sk.mic(silence); await wait(100) }
+      for (let off = 0; off < out.length; off += 3200) { sk.mic(out.subarray(off, off + 3200)); await wait(100) }
+      for (let k = 0; k < 25; k++) { sk.mic(silence); await wait(100) }
+    }
+    const idle = async (ms: number): Promise<void> => {
+      const end = Date.now() + ms
+      let quiet = 0
+      while (Date.now() < end) {
+        await wait(250)
+        quiet = !sk.responding && !sk.inControl && sk.state.phase !== 'acting' ? quiet + 250 : 0
+        if (quiet > 4000) break
+        sk.mic(Buffer.alloc(3200))
+      }
+    }
+    const before = require('child_process').execSync('pgrep -x Calculator || true').toString().trim()
+    for (const line of (process.env['XS_SKY_SAY'] ?? '帮我打开计算器').split('|||')) {
+      log('===== 说：', line)
+      await say(line.trim())
+      await idle(40000)
+      log('state', JSON.stringify({ ...sk.state, rect: undefined }))
+    }
+    if (!before) require('child_process').execSync('pkill -x Calculator || true')
+    await s1.stop()
+    log('messages', JSON.stringify(store.data.messages.filter((m: any) => m.sky).map((m: any) => `${m.role}:${m.content}${m.tools ? ' [' + m.tools.join('；') + ']' : ''}`)))
     return app.quit()
   }
   if (prompt === 'voice') {

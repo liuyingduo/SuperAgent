@@ -8,6 +8,7 @@ import { Chat, type Streaming } from './components/Chat'
 import { Composer } from './components/Composer'
 import { Settings } from './components/Settings'
 import { AgentDrawer } from './components/AgentDrawer'
+import { SkyButton } from './components/Sky'
 import { VoiceInput } from './voice/input'
 import { SentenceSplitter, Speaker } from './voice/speaker'
 
@@ -23,7 +24,7 @@ const SUGGESTIONS = ['帮我策划一场产品发布会', '调研一下新能源
 
 export default function App() {
   const [settings, setSettings] = useState<S | null>(null)
-  const [board, setBoard] = useState<BoardState>({ projects: [], tasks: [], agents: [] })
+  const [board, setBoard] = useState<BoardState>({ projects: [], tasks: [], agents: [], reminders: [] })
   const [messages, setMessages] = useState<ChatMessage[]>([])
   const [streaming, setStreaming] = useState<Streaming | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -66,7 +67,7 @@ export default function App() {
     let off2 = (): void => {}
     void api.getState().then((s: AppState) => {
       setSettings(s.settings)
-      setBoard({ projects: s.projects, tasks: s.tasks, agents: s.agents })
+      setBoard({ projects: s.projects, tasks: s.tasks, agents: s.agents, reminders: s.reminders ?? [] })
       setMessages(s.messages)
       setCtx(s.context)
       if (!s.settings.deepseekKey && !isMock) setShowSettings(true)
@@ -154,6 +155,30 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [input, speaker, backToListening, flash])
 
+  // 提醒到点：语音播报（可在设置里关闭）
+  useEffect(
+    () =>
+      api.onReminder((text) => {
+        if (settingsRef.current?.reminderSpeak === false) return
+        speaker.enqueue(`提醒：${text}`)
+      }),
+    [speaker]
+  )
+
+  // 进入 Sky 模式时，主窗口的语音对话让出麦克风
+  useEffect(
+    () =>
+      api.onSkyActive((on) => {
+        if (on && voiceRef.current) {
+          input.stop()
+          speaker.stop()
+          setVoiceOn(false)
+          setOrb('idle')
+        }
+      }),
+    [input, speaker]
+  )
+
   const toggleVoice = async (): Promise<void> => {
     if (voiceOn) {
       input.stop()
@@ -229,6 +254,7 @@ export default function App() {
           <span className="seal">玄</span>
           <span className="brand-name">玄 枢</span>
           <span className="brand-sub">SUPER AGENT</span>
+          <SkyButton onError={flash} />
         </div>
       </div>
 

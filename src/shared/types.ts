@@ -60,10 +60,23 @@ export interface Settings {
   compactAt: number
   /** 消息渠道（飞书 / 钉钉 / 企业微信 / 微信） */
   channels: Partial<Record<ChannelId, ChannelConfig>>
+  /** 到点提醒时用语音播报（桌面） */
+  reminderSpeak: boolean
+  /** 对方发语音时附带语音回复（渠道支持时） */
+  channelVoiceReply: boolean
   // 编程智能体
   coders: Partial<Record<CoderId, CoderPref>>
   defaultCoder: CoderId | 'auto'
   coderAutonomy: boolean
+  // Sky 模式（语音操控电脑）
+  /** 实时语音模型：auto 时按 Key 类型自动选择 */
+  skyModel: string
+  /** 实时模型的音色，留空则沿用语音合成音色 */
+  skyVoice: string
+  /** 发送、删除等不可撤销操作前的等待秒数 */
+  skyDelay: number
+  /** 看屏幕用的视觉模型 */
+  skyVisionModel: string
 }
 
 export interface Project {
@@ -136,12 +149,34 @@ export interface ChatMessage {
   color?: string
   voice?: boolean
   error?: boolean
+  /** 在 Sky 模式下产生的对话 */
+  sky?: boolean
+}
+
+export type ReminderRepeat = 'none' | 'daily' | 'weekdays' | 'weekly' | 'monthly' | 'hourly'
+
+/** 定时提醒 / 定时任务 */
+export interface Reminder {
+  id: string
+  /** 提醒内容，或到点要执行的任务描述 */
+  text: string
+  /** 下次触发时间（ms） */
+  at: number
+  repeat: ReminderRepeat
+  /** remind：到点提醒；task：到点让玄枢执行这件事并汇报结果 */
+  kind: 'remind' | 'task'
+  /** 在哪个聊天里设的，到点就发回那里；空 = 桌面 */
+  via?: ChatVia
+  createdAt: number
+  /** 上次触发时间 */
+  firedAt?: number
 }
 
 export interface BoardState {
   projects: Project[]
   tasks: Task[]
   agents: SubAgent[]
+  reminders: Reminder[]
 }
 
 export interface ContextInfo {
@@ -202,6 +237,22 @@ export interface SuperAgentAPI {
   weixinLogin(): Promise<void>
   weixinPin(code: string): Promise<void>
   weixinLogout(): Promise<void>
+  /** Sky 模式 */
+  skyPermissions(): Promise<SkyPermissions>
+  skyOpenPermission(kind: keyof SkyPermissions): Promise<void>
+  skyStart(): Promise<{ ok: boolean; error?: string }>
+  skyStop(): Promise<void>
+  onSkyActive(cb: (active: boolean) => void): () => void
+  cancelReminder(id: string): Promise<void>
+  onReminder(cb: (text: string) => void): () => void
+  /** 叠加层专用 */
+  skyScreen(): Promise<SkyScreen>
+  onSkyState(cb: (s: SkyState) => void): () => void
+  onSkyAudio(cb: (pcm: Uint8Array) => void): () => void
+  onSkyFlush(cb: () => void): () => void
+  skyMic(pcm: Uint8Array): void
+  skyCancel(): void
+  skyHover(inside: boolean): void
   onTtsChunk(cb: (c: TtsChunk) => void): () => void
   testDeepseek(): Promise<TestResult>
   testDashscope(): Promise<TestResult>
@@ -278,4 +329,45 @@ export interface GatewayState {
   channels: Partial<Record<ChannelId, ChannelConfig>>
   pending: PendingContact[]
   weixinLogin?: { qr?: string; stage: 'qr' | 'scanned' | 'pin' | 'done' | 'error'; detail: string }
+}
+
+// ───────── Sky 模式 ─────────
+export type SkyPhase = 'off' | 'connecting' | 'listening' | 'hearing' | 'thinking' | 'acting' | 'speaking' | 'countdown' | 'paused' | 'error'
+
+export interface SkyRect {
+  x: number
+  y: number
+  w: number
+  h: number
+}
+
+export interface SkyState {
+  phase: SkyPhase
+  /** 用户刚说的话（实时转写） */
+  user?: string
+  /** 玄枢的回复（实时字幕） */
+  reply?: string
+  /** 当前动作的说明，如「点击「发送」」 */
+  action?: string
+  /** 当前动作在屏幕上的位置（逻辑像素，左上角为原点） */
+  rect?: SkyRect
+  /** 不可撤销操作的倒计时 */
+  countdown?: { label: string; ms: number; until: number }
+  /** 出错说明 */
+  error?: string
+  /** 正在使用的模型 */
+  model?: string
+}
+
+export interface SkyScreen {
+  w: number
+  h: number
+  menubar: number
+  notch: { width: number; height: number }
+}
+
+export interface SkyPermissions {
+  accessibility: boolean
+  screen: boolean
+  microphone: boolean
 }

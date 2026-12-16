@@ -46,7 +46,7 @@ function blocked(p: string): boolean {
   }
 }
 
-function guard(p: string): void {
+export function guard(p: string): void {
   if (blocked(p)) throw new Error(`出于隐私保护，不读取 ${p}（可能含密钥或凭据）`)
 }
 
